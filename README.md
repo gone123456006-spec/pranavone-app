@@ -13,7 +13,9 @@ pranavone-app/
 ├── packages/
 │   ├── shared-types/       # Shared TypeScript interfaces, roles, and API contracts
 │   └── shared-validation/  # Shared Zod validation schemas
-├── docs/               # Architecture and setup documentation
+├── ARCHITECTURE.md         # System architecture, DB collections, and API overview
+├── SPEC.md                 # Product specification and MVP scope
+├── TASKS.md                # Phased implementation milestones
 ├── .editorconfig
 ├── .gitignore
 └── package.json        # Root npm workspaces configuration

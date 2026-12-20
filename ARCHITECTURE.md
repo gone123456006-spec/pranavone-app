@@ -16,10 +16,9 @@ pranavone-app/
 │   ├── admin/       # Next.js 16 Admin & Teacher dashboard
 │   ├── backend/     # Express 5 modular monolith (config, models, middleware, routes, controllers, services, sockets, utils)
 │   └── mobile/      # Expo 58 Student app (src/app, components, constants, hooks)
-├── packages/
-│   ├── shared-types/       # Shared TS interfaces, roles, status enums
-│   └── shared-validation/  # Shared Zod schemas
-└── docs/
+└── packages/
+    ├── shared-types/       # Shared TS interfaces, roles, status enums
+    └── shared-validation/  # Shared Zod schemas
 ```
 
 ## Database Collections & Relations

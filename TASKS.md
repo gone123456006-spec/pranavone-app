@@ -6,7 +6,7 @@
 - [x] M1.3 Mobile Expo 58 white theme starter (`index`, `login`, `otp`) & Admin Next.js 16 starter
 
 ## Milestone 2: Database & Core Models
-- [ ] M2.1 Create `User`, `StudentProfile`, and `AuditLog` Mongoose models with indexes
+- [x] M2.1 Create `User`, `StudentProfile`, and `AuditLog` Mongoose models with indexes
 - [ ] M2.2 Create `Course`, `Subject`, `Chapter`, `Lesson`, and `Batch` Mongoose models with indexes
 - [ ] M2.3 Create `Enrollment`, `Payment`, and `Coupon` Mongoose models with indexes
 - [ ] M2.4 Create `LiveClass`, `Attendance`, `Test`, `Question`, `TestAttempt`, `Assignment`, `Submission`, `Notification`, and `DeviceToken` models
