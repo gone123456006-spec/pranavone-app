@@ -133,6 +133,7 @@ export default function OtpScreen() {
                 }
                 keyboardType="number-pad"
                 maxLength={OTP_LENGTH}
+                autoComplete="sms-otp"
                 textContentType="oneTimeCode"
                 selectTextOnFocus
               />
