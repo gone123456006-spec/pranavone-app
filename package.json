@@ -1,0 +1,24 @@
+{
+  "name": "pranavone-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PranavOne monorepo containing backend API, admin web portal, mobile app, and shared packages.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=apps/backend run dev",
+    "dev:admin": "npm --workspace=apps/admin run dev",
+    "dev:mobile": "npm --workspace=apps/mobile run start",
+    "build:backend": "npm --workspace=apps/backend run build",
+    "build:admin": "npm --workspace=apps/admin run build",
+    "build:shared": "npm --workspace=packages/shared-types run build && npm --workspace=packages/shared-validation run build",
+    "lint": "npm --workspace=apps/admin run lint && npm --workspace=apps/mobile run lint",
+    "typecheck": "npm --workspace=packages/shared-types run typecheck && npm --workspace=packages/shared-validation run typecheck && npm --workspace=apps/backend run typecheck && npm --workspace=apps/admin run typecheck && npm --workspace=apps/mobile run typecheck"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
