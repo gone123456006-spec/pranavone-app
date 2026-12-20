@@ -1,131 +1,166 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import {
-  ArrowRight,
-  CheckCircle2,
-  KeyRound,
-  LogIn,
-  ShieldCheck,
-  Sparkles,
-  User,
-} from 'lucide-react-native';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
+import { useTranslation } from '@/store/language.store';
 
-export default function HomeScreen() {
+const BLUE = '#0A66C2';
+
+function DeskIllustration() {
+  return (
+    <Svg width={250} height={210} viewBox="0 0 250 210" fill="none">
+      {/* Soft sky backdrop */}
+      <Path
+        d="M52 24C52 15 59 8 68 8H206C213 8 218 13 218 20V148H72C59 148 52 138 52 124V24Z"
+        fill="#E8F1FA"
+      />
+      {/* Clouds */}
+      <Path
+        d="M105 34C105 29 109 25 114 25C116 25 118 26 120 27C122 22 127 19 133 19C141 19 147 25 147 33H105Z"
+        fill="#FFFFFF"
+      />
+      <Path
+        d="M164 46C164 42 167 39 171 39C173 39 175 40 176 41C178 37 182 34 187 34C193 34 198 39 198 45H164Z"
+        fill="#FFFFFF"
+      />
+      {/* Shelf */}
+      <Rect x="24" y="88" width="60" height="5" rx="2.5" fill="#DCE4EC" />
+      {/* Plant pot & leaves */}
+      <Path d="M35 74H49L47 88H37L35 74Z" fill="#1F2937" />
+      <Path d="M42 74C38 66 32 60 28 56C35 58 40 65 42 74Z" fill="#5F8D4E" />
+      <Path d="M42 74C42 63 42 54 43 48C46 55 46 65 42 74Z" fill="#4E7A3E" />
+      <Path d="M42 74C46 66 51 60 55 57C51 63 47 68 42 74Z" fill="#6E9E5C" />
+      {/* Books */}
+      <Rect x="56" y="65" width="7" height="23" rx="1" fill="#D9534F" />
+      <Rect x="64" y="69" width="7" height="19" rx="1" fill="#5F8D4E" />
+      {/* Monitor */}
+      <Path d="M122 108H137L131 94H127L122 108Z" fill="#6B7280" />
+      <Path d="M128 54L142 96L134 99L122 57Z" fill="#6B7280" />
+      <Ellipse cx="129" cy="76" rx="5" ry="20" fill="#9CA3AF" />
+      {/* Desk */}
+      <Rect x="56" y="114" width="14" height="72" fill="#6B7280" />
+      <Rect x="44" y="108" width="114" height="7" rx="3.5" fill="#D4A359" />
+      {/* Backpack */}
+      <Rect x="42" y="138" width="44" height="50" rx="16" fill="#E9ECEF" />
+      <Path d="M42 164H86V174C86 182 80 188 72 188H56C48 188 42 182 42 174V164Z" fill="#1E293B" />
+      <Rect x="58" y="152" width="12" height="5" rx="2" fill="#FFFFFF" />
+      {/* Chair */}
+      <Path d="M174 148L165 186M196 148L204 186" stroke="#374151" strokeWidth="3" strokeLinecap="round" />
+      <Path d="M164 146H198C203 146 206 142 207 137L214 96C215 92 211 90 208 93L196 132H164V146Z" fill="#84A93C" />
+      {/* Person */}
+      {/* Legs */}
+      <Path d="M150 132L138 174H150L164 142H186L170 174H182L198 134C199 128 194 124 188 124H158C153 124 151 127 150 132Z" fill="#8C4A32" />
+      {/* Shoes */}
+      <Path d="M132 174H151V184H126C126 179 128 174 132 174Z" fill="#6D4C7D" />
+      <Path d="M164 174H183V184H158C158 179 160 174 164 174Z" fill="#6D4C7D" />
+      {/* Torso */}
+      <Path d="M172 80C172 72 179 66 187 66C195 66 202 73 202 83L199 126H172V80Z" fill="#4B4E53" />
+      {/* Arm */}
+      <Path d="M180 86L164 104H138V110H168L188 92Z" fill="#F2CFA0" />
+      {/* Head & Hair */}
+      <Circle cx="182" cy="52" r="13" fill="#F2CFA0" />
+      <Path
+        d="M174 42C178 36 189 37 194 43C197 47 197 56 193 62C190 55 186 52 182 50C178 48 174 46 174 42Z"
+        fill="#1F2937"
+      />
+    </Svg>
+  );
+}
+
+export default function WelcomeScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ verified?: string; identifier?: string }>();
-  const isVerified = params.verified === 'true';
+  const { t } = useTranslation();
+  const { width: screenWidth } = useWindowDimensions();
+  const [activeIndex, setActiveIndex] = useState(0);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+
+  const slides = [
+    { id: '1', title: t.slide1 },
+    { id: '2', title: t.slide2 },
+    { id: '3', title: t.slide3 },
+  ];
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setActiveIndex((prev) => {
+        const next = (prev + 1) % slides.length;
+        scrollRef.current?.scrollTo({ x: next * screenWidth, animated: true });
+        return next;
+      });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [screenWidth, slides.length]);
+
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const index = Math.round(e.nativeEvent.contentOffset.x / screenWidth);
+    if (index !== activeIndex) {
+      setActiveIndex(index);
+    }
+  };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
-        {/* Top Header */}
-        <View style={styles.header}>
-          <View style={styles.brandRow}>
-            <View style={styles.logoBadge}>
-              <Sparkles size={18} color="#FFFFFF" />
-            </View>
-            <Text style={styles.brandName}>PranavOne</Text>
-          </View>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <View style={styles.container}>
+        {/* Carousel Section */}
+        <View style={styles.carouselSection}>
+          <ScrollView
+            ref={scrollRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            onMomentumScrollEnd={handleScroll}
+            scrollEventThrottle={16}>
+            {slides.map((slide) => (
+              <View key={slide.id} style={[styles.slide, { width: screenWidth }]}>
+                <DeskIllustration />
+                <Text style={styles.headline}>{slide.title}</Text>
+              </View>
+            ))}
+          </ScrollView>
 
-          <Pressable
-            style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
-            onPress={() => router.push('/login')}>
-            <User size={16} color="#111827" />
-            <Text style={styles.headerButtonText}>
-              {isVerified ? 'Account' : 'Sign In'}
-            </Text>
-          </Pressable>
+          {/* Pagination Dots */}
+          <View style={styles.dotsRow}>
+            {slides.map((slide, index) => (
+              <View
+                key={slide.id}
+                style={[
+                  styles.dot,
+                  index === activeIndex ? styles.dotActive : styles.dotInactive,
+                ]}
+              />
+            ))}
+          </View>
         </View>
 
-        {/* Verified Banner */}
-        {isVerified && (
-          <View style={styles.verifiedBanner}>
-            <CheckCircle2 size={20} color="#059669" />
-            <View style={styles.verifiedTextGroup}>
-              <Text style={styles.verifiedTitle}>Signed in successfully</Text>
-              {params.identifier ? (
-                <Text style={styles.verifiedSubtitle}>{params.identifier}</Text>
-              ) : null}
-            </View>
-          </View>
-        )}
-
-        {/* Hero Section */}
-        <View style={styles.heroCard}>
-          <View style={styles.pill}>
-            <Text style={styles.pillText}>WELCOME</Text>
-          </View>
-          <Text style={styles.heroTitle}>
-            Simple, fast, and secure access to your workspace.
-          </Text>
-          <Text style={styles.heroSubtitle}>
-            Sign in with your phone number or email using one-time verification.
+        {/* Bottom Actions Section */}
+        <View style={styles.bottomSection}>
+          <Text style={styles.legalText}>
+            By clicking Get started, you agree to Pranavone&apos;s{' '}
+            <Text style={styles.legalLink}>User Agreement</Text>,{' '}
+            <Text style={styles.legalLink}>Privacy Policy</Text> and{' '}
+            <Text style={styles.legalLink}>Cookie Policy</Text>.
           </Text>
 
-          <View style={styles.heroActions}>
-            <Pressable
-              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
-              onPress={() => router.push('/login')}>
-              <LogIn size={18} color="#FFFFFF" />
-              <Text style={styles.primaryButtonText}>Continue to Login</Text>
-              <ArrowRight size={16} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Feature / Navigation Cards */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Quick Access</Text>
-
           <Pressable
-            style={({ pressed }) => [styles.menuCard, pressed && styles.pressedCard]}
+            accessibilityRole="button"
+            accessibilityLabel="Get started"
+            android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
+            style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
             onPress={() => router.push('/login')}>
-            <View style={styles.menuIconWrap}>
-              <LogIn size={20} color="#111827" />
-            </View>
-            <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Login Page</Text>
-              <Text style={styles.menuSubtitle}>
-                Enter your mobile number or email address
-              </Text>
-            </View>
-            <ArrowRight size={18} color="#9CA3AF" />
+            <Text style={styles.primaryButtonText}>{t.getStarted}</Text>
           </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [styles.menuCard, pressed && styles.pressedCard]}
-            onPress={() =>
-              router.push({
-                pathname: '/otp',
-                params: { identifier: '+91 98765 43210' },
-              })
-            }>
-            <View style={styles.menuIconWrap}>
-              <KeyRound size={20} color="#111827" />
-            </View>
-            <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>OTP Verification</Text>
-              <Text style={styles.menuSubtitle}>
-                Enter the 6-digit verification code
-              </Text>
-            </View>
-            <ArrowRight size={18} color="#9CA3AF" />
-          </Pressable>
-
-          <View style={styles.infoCard}>
-            <ShieldCheck size={20} color="#111827" />
-            <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Protected Session</Text>
-              <Text style={styles.menuSubtitle}>
-                End-to-end encrypted authentication flow
-              </Text>
-            </View>
-          </View>
         </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -135,182 +170,76 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 32,
+  container: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingBottom: 20,
+  },
+  carouselSection: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  slide: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
     gap: 24,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  logoBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#111827',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  brandName: {
-    fontSize: 18,
+  headline: {
+    fontSize: 22,
     fontWeight: '700',
-    color: '#111827',
+    color: '#1F2937',
+    textAlign: 'center',
     letterSpacing: -0.3,
   },
-  headerButton: {
+  dotsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+    gap: 10,
+    marginTop: 8,
+    marginBottom: 16,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  dotActive: {
+    backgroundColor: '#1F2937',
+  },
+  dotInactive: {
     backgroundColor: '#FFFFFF',
+    borderWidth: 1.2,
+    borderColor: '#6B7280',
   },
-  headerButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#111827',
-  },
-  verifiedBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-  },
-  verifiedTextGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  verifiedTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#065F46',
-  },
-  verifiedSubtitle: {
-    fontSize: 13,
-    color: '#047857',
-  },
-  heroCard: {
-    padding: 22,
-    borderRadius: 20,
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+  bottomSection: {
+    paddingHorizontal: 24,
     gap: 12,
   },
-  pill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  pillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#4B5563',
-    letterSpacing: 0.8,
-  },
-  heroTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#111827',
-    lineHeight: 30,
-    letterSpacing: -0.4,
-  },
-  heroSubtitle: {
-    fontSize: 15,
+  legalText: {
+    fontSize: 12.5,
     color: '#6B7280',
-    lineHeight: 22,
+    lineHeight: 18,
+    marginBottom: 4,
   },
-  heroActions: {
-    marginTop: 6,
+  legalLink: {
+    color: BLUE,
+    fontWeight: '500',
   },
   primaryButton: {
-    flexDirection: 'row',
+    height: 50,
+    borderRadius: 999,
+    backgroundColor: BLUE,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    backgroundColor: '#111827',
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 14,
   },
   primaryButtonText: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '600',
     color: '#FFFFFF',
   },
-  section: {
-    gap: 12,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#374151',
-    marginBottom: 2,
-  },
-  menuCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    padding: 16,
-    borderRadius: 16,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  infoCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    padding: 16,
-    borderRadius: 16,
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#F3F4F6',
-  },
-  menuIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: '#F3F4F6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  menuTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  menuTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#111827',
-  },
-  menuSubtitle: {
-    fontSize: 13,
-    color: '#6B7280',
-  },
   pressed: {
     opacity: 0.85,
-  },
-  pressedCard: {
-    backgroundColor: '#F9FAFB',
   },
 });

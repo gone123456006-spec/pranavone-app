@@ -3,6 +3,8 @@ import { type Document, model, Schema, type Types } from 'mongoose';
 export interface IStudentProfile extends Document {
   userId: Types.ObjectId;
   photoKey?: string;
+  avatarUrl?: string;
+  bio?: string;
   educationLevel?: string;
   classOrQualification?: string;
   boardOrUniversity?: string;
@@ -26,6 +28,8 @@ const studentProfileSchema = new Schema<IStudentProfile>(
       unique: true,
     },
     photoKey: { type: String, trim: true },
+    avatarUrl: { type: String, trim: true, maxlength: 500 },
+    bio: { type: String, trim: true, maxlength: 500 },
     educationLevel: { type: String, trim: true, maxlength: 60 },
     classOrQualification: { type: String, trim: true, maxlength: 80 },
     boardOrUniversity: { type: String, trim: true, maxlength: 100 },

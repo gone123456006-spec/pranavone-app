@@ -2,7 +2,12 @@ import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 
+import { useEffect } from 'react';
+import { AuthProvider } from '@/auth/AuthProvider';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { MiniPlayer } from '@/components/mini-player';
+import { useLanguageStore } from '@/store/language.store';
+import { useAppTheme, useThemeStore } from '@/store/theme.store';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -18,21 +23,57 @@ const WhiteTheme = {
   },
 };
 
+const YouTubeDarkTheme = {
+  ...DefaultTheme,
+  dark: true,
+  colors: {
+    ...DefaultTheme.colors,
+    background: '#0F0F0F',
+    card: '#181818',
+    text: '#F1F1F1',
+    border: '#272727',
+    primary: '#3EA6FF',
+  },
+};
+
 export default function RootLayout() {
+  const hydrateLanguage = useLanguageStore((s) => s.hydrateLanguage);
+  const hydrateTheme = useThemeStore((s) => s.hydrateTheme);
+  const { isDark, colors } = useAppTheme();
+
+  useEffect(() => {
+    void hydrateLanguage();
+    void hydrateTheme();
+  }, [hydrateLanguage, hydrateTheme]);
+
   return (
-    <ThemeProvider value={WhiteTheme}>
-      <StatusBar style="dark" />
+    <ThemeProvider value={isDark ? YouTubeDarkTheme : WhiteTheme}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <AnimatedSplashOverlay />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: '#FFFFFF' },
-          animation: 'slide_from_right',
-        }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="login" />
-        <Stack.Screen name="otp" />
-      </Stack>
+      <AuthProvider>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.bg },
+            animation: 'slide_from_right',
+          }}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="home" />
+          <Stack.Screen name="login" />
+          <Stack.Screen name="otp" />
+          <Stack.Screen name="create-profile" />
+          <Stack.Screen name="notifications" />
+          <Stack.Screen name="profile" />
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="courses" />
+          <Stack.Screen name="course/[id]" />
+          <Stack.Screen
+            name="course/watch"
+            options={{ gestureEnabled: false }}
+          />
+        </Stack>
+        <MiniPlayer />
+      </AuthProvider>
     </ThemeProvider>
   );
 }

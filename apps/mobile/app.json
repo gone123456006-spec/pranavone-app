@@ -33,7 +33,12 @@
         "android.permission.WAKE_LOCK",
         "android.permission.BLUETOOTH"
       ],
-      "package": "com.shyamhero.mobile"
+      "package": "com.shyamhero.mobile",
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ]
     },
     "web": {
       "output": "server",
@@ -51,6 +56,13 @@
       ],
       "expo-secure-store",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Pranavone to access your photos to set your profile picture.",
+          "cameraPermission": "Allow Pranavone to access your camera to take a profile picture."
+        }
+      ],
       "expo-video",
       "expo-font",
       "expo-web-browser",

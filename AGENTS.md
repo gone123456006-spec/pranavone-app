@@ -51,6 +51,6 @@ Any box unchecked: fix first.
 - When I correct you, apply it for the rest of the project and add it below.
 
 ## LESSONS LEARNED
-- (add one line per repeated mistake)
+- Mobile UI must adapt to all screen sizes and iOS/Android system UI: use `useWindowDimensions()`, `SafeAreaView` (`edges={['top', 'bottom']}`), `>=44px` touch targets (`hitSlop`), `accessibilityRole`/`accessibilityLabel`, `android_ripple`, and keyboard submit handling.
 
 # If any request conflicts with these rules, follow the rules and tell me.

@@ -7,14 +7,14 @@
 
 ## Milestone 2: Database & Core Models
 - [x] M2.1 Create `User`, `StudentProfile`, and `AuditLog` Mongoose models with indexes
-- [ ] M2.2 Create `Course`, `Subject`, `Chapter`, `Lesson`, and `Batch` Mongoose models with indexes
+- [x] M2.2 Create `Course`, `Subject`, `Chapter`, `Lesson`, and `Batch` Mongoose models with indexes
 - [ ] M2.3 Create `Enrollment`, `Payment`, and `Coupon` Mongoose models with indexes
 - [ ] M2.4 Create `LiveClass`, `Attendance`, `Test`, `Question`, `TestAttempt`, `Assignment`, `Submission`, `Notification`, and `DeviceToken` models
 
 ## Milestone 3: Auth & RBAC
-- [ ] M3.1 Implement Firebase Admin SDK verifier interface + JWT access/refresh token utility
-- [ ] M3.2 Implement `requireAuth` and `requireRole` middleware + `POST /api/v1/auth/firebase-login`, `/refresh`, `/logout`
-- [ ] M3.3 Implement `GET/PUT /api/v1/students/me/profile` with Zod validation
+- [x] M3.1 Implement Firebase Admin SDK verifier interface + JWT access/refresh token utility
+- [x] M3.2 Implement `requireAuth` and `requireRole` middleware + `POST /api/v1/auth/firebase-login`, `/refresh`, `/logout`
+- [x] M3.3 Implement `GET/PUT /api/v1/students/me/profile` with Zod validation
 
 ## Milestone 4: Core Features
 - [ ] M4.1 Admin/Teacher Course, Subject, Chapter, Lesson CRUD APIs + entitlement middleware
