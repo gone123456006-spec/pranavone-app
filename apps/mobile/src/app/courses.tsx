@@ -12,6 +12,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,7 +22,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { COURSES_DATA, type CourseItem } from '@/data/courses';
+import { type CourseItem } from '@/data/courses';
+import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
@@ -72,6 +74,13 @@ function CourseBanner({ course }: { course: CourseItem }) {
       <View style={styles.durationBadge}>
         <Text style={styles.durationBadgeText}>{course.duration}</Text>
       </View>
+
+      {course.liveSession?.isLive ? (
+        <View style={styles.bannerLiveBadge}>
+          <View style={styles.bannerLiveDot} />
+          <Text style={styles.bannerLiveText}>LIVE</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -80,6 +89,7 @@ export default function CoursesScreen() {
   const router = useRouter();
   const { t } = useTranslation();
   const { isDark, colors } = useAppTheme();
+  const courses = useCoursesStore((s) => s.courses);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -93,7 +103,7 @@ export default function CoursesScreen() {
 
   const filteredCourses = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return COURSES_DATA.filter((course) => {
+    return courses.filter((course) => {
       const matchesCat =
         selectedCategory === 'All' || course.category === selectedCategory;
       const matchesQuery =
@@ -103,7 +113,7 @@ export default function CoursesScreen() {
         course.instructor.toLowerCase().includes(q);
       return matchesCat && matchesQuery;
     });
-  }, [search, selectedCategory]);
+  }, [courses, search, selectedCategory]);
 
   const openCourse = (courseId: string) => {
     router.push({
@@ -112,10 +122,18 @@ export default function CoursesScreen() {
     });
   };
 
+  const joinLiveCourse = (courseId: string) => {
+    router.push({
+      pathname: '/course/watch',
+      params: { courseId, mode: 'live' },
+    });
+  };
+
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.bg }]}
-      edges={['top', 'bottom']}>
+      edges={['top', 'bottom']}
+      onTouchStart={() => Keyboard.dismiss()}>
       {/* Header + Pill Search */}
       <View
         style={[
@@ -130,7 +148,8 @@ export default function CoursesScreen() {
           style={[
             styles.searchBar,
             { backgroundColor: colors.inputBg, borderColor: colors.border },
-          ]}>
+          ]}
+          onTouchStart={(e) => e.stopPropagation()}>
           <Search size={19} color={colors.textMuted} />
           <TextInput
             style={[styles.searchInput, { color: colors.text }]}
@@ -193,7 +212,85 @@ export default function CoursesScreen() {
           { backgroundColor: colors.bg },
         ]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          courses.some((c) => c.liveSession?.isLive) ? (
+            <View style={styles.liveSection}>
+              {courses
+                .filter((c) => c.liveSession?.isLive)
+                .map((liveCourse) => (
+                  <Pressable
+                    key={`live-${liveCourse.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t.joinLive} ${liveCourse.title}`}
+                    style={({ pressed }) => [
+                      styles.liveTopCard,
+                      {
+                        backgroundColor: colors.accentSoft,
+                        borderColor: colors.accent,
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => joinLiveCourse(liveCourse.id)}>
+                    <View style={styles.liveTopLeft}>
+                      <View
+                        style={[
+                          styles.liveChip,
+                          {
+                            marginLeft: 0,
+                            alignSelf: 'flex-start',
+                            backgroundColor: colors.accent,
+                            borderColor: colors.accent,
+                          },
+                        ]}>
+                        <View
+                          style={[
+                            styles.liveChipDot,
+                            { backgroundColor: isDark ? '#0F0F0F' : '#FFFFFF' },
+                          ]}
+                        />
+                        <Text
+                          style={[
+                            styles.liveChipText,
+                            { color: isDark ? '#0F0F0F' : '#FFFFFF' },
+                          ]}>
+                          {t.liveNow} · {liveCourse.liveSession?.viewerCount} {t.watching}
+                        </Text>
+                      </View>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.liveTopTitle, { color: colors.text }]}>
+                        {liveCourse.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.liveTopSub, { color: colors.textSecondary }]}>
+                        {liveCourse.liveSession?.title}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.liveJoinBtn,
+                        { backgroundColor: colors.accent },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.liveJoinBtnText,
+                          isDark && { color: '#0F0F0F' },
+                        ]}>
+                        {t.joinLive}
+                      </Text>
+                      <ChevronRight
+                        size={16}
+                        color={isDark ? '#0F0F0F' : '#FFFFFF'}
+                      />
+                    </View>
+                  </Pressable>
+                ))}
+            </View>
+          ) : undefined
+        }
         renderItem={({ item, index }) => (
           <Pressable
             accessibilityRole="button"
@@ -206,7 +303,11 @@ export default function CoursesScreen() {
               },
               pressed && styles.pressed,
             ]}
-            onPress={() => openCourse(item.id)}>
+            onPress={() =>
+              item.liveSession?.isLive
+                ? joinLiveCourse(item.id)
+                : openCourse(item.id)
+            }>
             <CourseBanner course={item} />
 
             <View style={styles.cardBody}>
@@ -243,6 +344,18 @@ export default function CoursesScreen() {
                   {'  |  '}
                   {t.startedOn} {item.startedOn}
                 </Text>
+                {item.liveSession?.isLive ? (
+                  <View
+                    style={[
+                      styles.liveChip,
+                      { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                    ]}>
+                    <View style={[styles.liveChipDot, { backgroundColor: colors.accent }]} />
+                    <Text style={[styles.liveChipText, { color: colors.accent }]}>
+                      {t.liveNow}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
               <View style={[styles.footerRow, { borderTopColor: colors.divider }]}>
@@ -262,24 +375,50 @@ export default function CoursesScreen() {
                 )}
 
                 <View style={styles.actionGroup}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Watch ${item.title}`}
-                    android_ripple={{ color: 'rgba(62,166,255,0.16)' }}
-                    style={({ pressed }) => [
-                      styles.exploreBtn,
-                      {
-                        backgroundColor: colors.accentSoft,
-                        borderColor: colors.border,
-                      },
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() => openCourse(item.id)}>
-                    <Text style={[styles.exploreBtnText, { color: colors.accent }]}>
-                      {t.watchVideos}
-                    </Text>
-                    <ChevronRight size={16} color={colors.accent} />
-                  </Pressable>
+                  {item.liveSession?.isLive ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t.joinLive} ${item.title}`}
+                      android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
+                      style={({ pressed }) => [
+                        styles.liveJoinBtn,
+                        { backgroundColor: colors.accent },
+                        pressed && styles.pressed,
+                      ]}
+                      onPress={() => joinLiveCourse(item.id)}>
+                      <Text
+                        style={[
+                          styles.liveJoinBtnText,
+                          isDark && { color: '#0F0F0F' },
+                        ]}>
+                        {t.joinLive}
+                      </Text>
+                      <ChevronRight size={16} color={isDark ? '#0F0F0F' : '#FFFFFF'} />
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Watch ${item.title}`}
+                      android_ripple={{ color: 'rgba(62,166,255,0.16)' }}
+                      style={({ pressed }) => [
+                        styles.exploreBtn,
+                        {
+                          backgroundColor: colors.accentSoft,
+                          borderColor: colors.border,
+                        },
+                        pressed && styles.pressed,
+                      ]}
+                      onPress={() =>
+              item.liveSession?.isLive
+                ? joinLiveCourse(item.id)
+                : openCourse(item.id)
+            }>
+                      <Text style={[styles.exploreBtnText, { color: colors.accent }]}>
+                        {t.watchVideos}
+                      </Text>
+                      <ChevronRight size={16} color={colors.accent} />
+                    </Pressable>
+                  )}
                 </View>
               </View>
             </View>
@@ -641,5 +780,88 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  liveChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginLeft: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: BLUE,
+    backgroundColor: BLUE_LIGHT,
+  },
+  liveChipDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: BLUE,
+  },
+  liveChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: BLUE,
+  },
+  liveJoinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: BLUE,
+  },
+  liveJoinBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  bannerLiveBadge: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: BLUE,
+  },
+  bannerLiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
+  },
+  bannerLiveText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  liveSection: {
+    gap: 10,
+  },
+  liveTopCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  liveTopLeft: {
+    flex: 1,
+    gap: 4,
+  },
+  liveTopTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  liveTopSub: {
+    fontSize: 12.5,
   },
 });

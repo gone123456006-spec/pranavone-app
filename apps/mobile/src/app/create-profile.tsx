@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -379,7 +380,10 @@ export default function CreateProfileScreen() {
         visible={pickerType !== null}
         animationType="slide"
         onRequestClose={() => setPickerType(null)}>
-        <SafeAreaView style={styles.modalContainer} edges={['top', 'bottom']}>
+        <SafeAreaView
+          style={styles.modalContainer}
+          edges={['top', 'bottom']}
+          onTouchStart={() => Keyboard.dismiss()}>
           <KeyboardAvoidingView
             style={styles.flex}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -400,7 +404,9 @@ export default function CreateProfileScreen() {
               <View style={styles.modalHeaderSpacer} />
             </View>
 
-            <View style={styles.searchBox}>
+            <View
+              style={styles.searchBox}
+              onTouchStart={(e) => e.stopPropagation()}>
               <Search size={16} color="#6B7280" />
               <TextInput
                 style={styles.searchInput}

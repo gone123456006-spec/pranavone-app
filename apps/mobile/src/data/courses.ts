@@ -9,6 +9,17 @@ export interface CourseVideo {
   pdfAsset?: number;
 }
 
+export interface LiveClassSession {
+  id: string;
+  title: string;
+  chapter: string;
+  instructor: string;
+  startedAt: string;
+  viewerCount: number;
+  videoUrl: VideoSource;
+  isLive: boolean;
+}
+
 export interface CourseItem {
   id: string;
   title: string;
@@ -26,6 +37,7 @@ export interface CourseItem {
   description: string;
   bannerBg: string;
   bannerAccent: string;
+  liveSession?: LiveClassSession;
   videos: CourseVideo[];
 }
 
@@ -37,9 +49,9 @@ export const COURSES_DATA: CourseItem[] = [
     targetClass: 'Class 11',
     language: 'Hinglish',
     examTag: 'JEE 2027',
-    deliveryMode: 'Ongoing',
+    deliveryMode: 'Recorded',
     startedOn: "30th Nov'26",
-    statusText: "Ongoing | Started on 30th Nov'26",
+    statusText: "Recorded | Started on 30th Nov'26",
     price: '₹4149',
     instructor: 'Pranav Sir',
     duration: '15h',
@@ -82,9 +94,9 @@ export const COURSES_DATA: CourseItem[] = [
     targetClass: 'Class 11',
     language: 'Hinglish',
     examTag: 'JEE 2027',
-    deliveryMode: 'Recorded',
+    deliveryMode: 'Ongoing',
     startedOn: "10th Dec'26",
-    statusText: "Recorded | Started on 10th Dec'26",
+    statusText: "Ongoing | Started on 10th Dec'26",
     price: '₹3499',
     instructor: 'Ananya Ma’am',
     duration: '12h',
@@ -93,6 +105,16 @@ export const COURSES_DATA: CourseItem[] = [
       'Build speed and accuracy in Limits, Differentiation, Integration, Straight Lines, and Conic Sections.',
     bannerBg: '#EEF2FF',
     bannerAccent: '#3730A3',
+    liveSession: {
+      id: 'live-2',
+      title: 'Live Class: Limits, Continuity & Doubt Solving',
+      chapter: 'Live Session · Differential Calculus',
+      instructor: 'Ananya Ma’am',
+      startedAt: 'Live Now',
+      viewerCount: 142,
+      videoUrl: require('@/assets/videos/demo-lecture.mov') as VideoSource,
+      isLive: true,
+    },
     videos: [
       {
         id: 'v2-1',

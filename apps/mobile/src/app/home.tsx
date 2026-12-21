@@ -10,6 +10,7 @@ import {
 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +22,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useAuthStore } from '@/store/auth.store';
+import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
@@ -29,7 +31,18 @@ const GREEN = '#057642';
 
 const FEATURED_CARDS = [
   {
+    id: 'live-2',
+    courseId: '2',
+    isLive: true,
+    badge: 'LIVE',
+    title: 'Class 11th Maths Crash Course: Limits & Continuity',
+    meta: 'Ananya Ma’am · 142 watching',
+    accent: '#93C5FD',
+  },
+  {
     id: '1',
+    courseId: '1',
+    isLive: false,
     badge: 'New',
     title: 'Physics Foundations: Laws of Motion & Mechanics',
     meta: 'Released 1 week ago',
@@ -37,6 +50,8 @@ const FEATURED_CARDS = [
   },
   {
     id: '2',
+    courseId: '3',
+    isLive: false,
     badge: 'Popular',
     title: 'Organic Chemistry: Reaction Mechanisms',
     meta: 'Released 3 days ago',
@@ -130,6 +145,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { t } = useTranslation();
   const { isDark, colors } = useAppTheme();
+  const courses = useCoursesStore((s) => s.courses);
   const { width } = useWindowDimensions();
   const user = useAuthStore((s) => s.user);
   const storeProfile = useAuthStore((s) => s.profile);
@@ -165,11 +181,13 @@ export default function HomeScreen() {
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.bg }]}
-      edges={['top', 'bottom']}>
+      edges={['top', 'bottom']}
+      onTouchStart={() => Keyboard.dismiss()}>
       <ScrollView
         style={styles.flex}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}>
         {/* Top Greeting + Profile & Notification Icons + Pill Search */}
         <View style={[styles.topControls, { backgroundColor: colors.bg }]}>
@@ -230,7 +248,8 @@ export default function HomeScreen() {
             style={[
               styles.searchBar,
               { backgroundColor: colors.inputBg, borderColor: colors.border },
-            ]}>
+            ]}
+            onTouchStart={(e) => e.stopPropagation()}>
             <Search size={19} color={colors.textMuted} />
             <TextInput
               style={[styles.searchInput, { color: colors.text }]}
@@ -258,13 +277,40 @@ export default function HomeScreen() {
                   {
                     width: featuredCardWidth,
                     backgroundColor: colors.surface,
-                    borderColor: colors.border,
+                    borderColor: card.isLive ? colors.accent : colors.border,
                   },
                   pressed && styles.pressed,
-                ]}>
+                ]}
+                onPress={() =>
+                  card.isLive
+                    ? router.push({
+                        pathname: '/course/watch',
+                        params: { courseId: card.courseId, mode: 'live' },
+                      })
+                    : router.push({
+                        pathname: '/course/[id]',
+                        params: { id: card.courseId },
+                      })
+                }>
                 <View style={styles.featuredLeft}>
-                  <View style={[styles.newBadge, { backgroundColor: colors.accentSoft }]}>
-                    <Text style={[styles.newBadgeText, { color: colors.accent }]}>
+                  <View
+                    style={[
+                      styles.newBadge,
+                      {
+                        backgroundColor: card.isLive ? colors.accent : colors.accentSoft,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.newBadgeText,
+                        {
+                          color: card.isLive
+                            ? isDark
+                              ? '#0F0F0F'
+                              : '#FFFFFF'
+                            : colors.accent,
+                        },
+                      ]}>
                       {card.badge}
                     </Text>
                   </View>
@@ -293,37 +339,56 @@ export default function HomeScreen() {
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.picksList}>
-            {filteredPicks.map((item) => (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityLabel={item.title}
-                style={({ pressed }) => [
-                  styles.pickCard,
-                  { width: pickCardWidth },
-                  pressed && styles.pressed,
-                ]}
-                onPress={() =>
-                  router.push({
-                    pathname: '/course/[id]',
-                    params: { id: item.id },
-                  })
-                }>
-                <View style={styles.thumbBox}>
-                  <CourseThumb bg={item.bg} variant={item.variant} />
-                  <View style={styles.durationBadge}>
-                    <Text style={styles.durationText}>{item.duration}</Text>
+            {filteredPicks.map((item) => {
+              const liveCourse = courses.find((c) => c.id === item.id);
+              const isLive = Boolean(liveCourse?.liveSession?.isLive);
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.title}
+                  style={({ pressed }) => [
+                    styles.pickCard,
+                    { width: pickCardWidth },
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={() =>
+                    isLive
+                      ? router.push({
+                          pathname: '/course/watch',
+                          params: { courseId: item.id, mode: 'live' },
+                        })
+                      : router.push({
+                          pathname: '/course/[id]',
+                          params: { id: item.id },
+                        })
+                  }>
+                  <View style={styles.thumbBox}>
+                    <CourseThumb bg={item.bg} variant={item.variant} />
+                    <View
+                      style={[
+                        styles.durationBadge,
+                        isLive && { backgroundColor: colors.accent },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.durationText,
+                          isLive && isDark && { color: '#0F0F0F' },
+                        ]}>
+                        {isLive ? t.liveNow : item.duration}
+                      </Text>
+                    </View>
                   </View>
-                </View>
 
-                <Text style={[styles.courseLabel, { color: colors.textSecondary }]}>
-                  {t.courseLabel}
-                </Text>
-                <Text numberOfLines={2} style={[styles.courseTitle, { color: colors.text }]}>
-                  {item.title}
-                </Text>
-              </Pressable>
-            ))}
+                  <Text style={[styles.courseLabel, { color: colors.textSecondary }]}>
+                    {isLive ? `${t.courseLabel} · ${t.liveNow}` : t.courseLabel}
+                  </Text>
+                  <Text numberOfLines={2} style={[styles.courseTitle, { color: colors.text }]}>
+                    {item.title}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </ScrollView>
         </View>
 

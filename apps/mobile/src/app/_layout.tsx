@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { AuthProvider } from '@/auth/AuthProvider';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { MiniPlayer } from '@/components/mini-player';
+import { useCoursesStore } from '@/store/courses.store';
 import { useLanguageStore } from '@/store/language.store';
 import { useAppTheme, useThemeStore } from '@/store/theme.store';
 
@@ -39,12 +40,14 @@ const YouTubeDarkTheme = {
 export default function RootLayout() {
   const hydrateLanguage = useLanguageStore((s) => s.hydrateLanguage);
   const hydrateTheme = useThemeStore((s) => s.hydrateTheme);
+  const hydrateCourses = useCoursesStore((s) => s.hydrateCourses);
   const { isDark, colors } = useAppTheme();
 
   useEffect(() => {
     void hydrateLanguage();
     void hydrateTheme();
-  }, [hydrateLanguage, hydrateTheme]);
+    void hydrateCourses();
+  }, [hydrateCourses, hydrateLanguage, hydrateTheme]);
 
   return (
     <ThemeProvider value={isDark ? YouTubeDarkTheme : WhiteTheme}>

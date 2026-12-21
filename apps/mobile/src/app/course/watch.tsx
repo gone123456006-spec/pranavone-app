@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Download,
   FileText,
+  Hand,
   HelpCircle,
   Languages,
   Maximize2,
@@ -23,10 +24,12 @@ import {
   Repeat,
   RotateCcw,
   RotateCw,
+  Send,
   Share2,
   SkipBack,
   SkipForward,
   ThumbsUp,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -37,6 +40,8 @@ import {
   Alert,
   Animated,
   BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -45,12 +50,19 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { VoiceWaveform } from '@/components/voice-waveform';
-import { COURSES_DATA, type CourseVideo } from '@/data/courses';
+import { type CourseVideo } from '@/data/courses';
+import { useAuthStore } from '@/store/auth.store';
+import {
+  DEMO_LIVE_STUDENTS,
+  getInitialLiveChat,
+  useCoursesStore,
+} from '@/store/courses.store';
 import {
   getLoadedVideoId,
   getSharedVideoPlayer,
@@ -79,12 +91,38 @@ export default function WatchVideoScreen() {
   const { isDark, colors } = useAppTheme();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ courseId?: string; videoId?: string }>();
+  const params = useLocalSearchParams<{
+    courseId?: string;
+    videoId?: string;
+    mode?: string;
+  }>();
+
+  const courses = useCoursesStore((s) => s.courses);
+  const chatByCourse = useCoursesStore((s) => s.chatByCourse);
+  const handRaisedByCourse = useCoursesStore((s) => s.handRaisedByCourse);
+  const sendLiveChatMessage = useCoursesStore((s) => s.sendLiveChatMessage);
+  const toggleRaiseHand = useCoursesStore((s) => s.toggleRaiseHand);
+  const adjustLiveViewers = useCoursesStore((s) => s.adjustLiveViewers);
+  const user = useAuthStore((s) => s.user);
+  const profile = useAuthStore((s) => s.profile);
+  const studentName = user?.name || profile?.name || 'Student';
 
   const course =
-    COURSES_DATA.find((c) => c.id === params.courseId) ?? COURSES_DATA[0]!;
+    courses.find((c) => c.id === params.courseId) ?? courses[0]!;
+  const isLiveMode = params.mode === 'live' && Boolean(course.liveSession?.isLive);
+  const liveVideo: CourseVideo | null = course.liveSession
+    ? {
+      id: course.liveSession.id,
+      title: course.liveSession.title,
+      chapter: course.liveSession.chapter,
+      duration: 'LIVE',
+      videoUrl: course.liveSession.videoUrl,
+    }
+    : null;
   const initialVideo =
-    course.videos.find((v) => v.id === params.videoId) ?? course.videos[0]!;
+    (isLiveMode && liveVideo) ||
+    course.videos.find((v) => v.id === params.videoId) ||
+    course.videos[0]!;
 
   const player = getSharedVideoPlayer();
   const miniSessionAtMount = useRef(useMiniPlayerStore.getState().session).current;
@@ -106,7 +144,44 @@ export default function WatchVideoScreen() {
     : 0;
 
   const [activeVideo, setActiveVideo] = useState<CourseVideo>(initialVideo);
-  const [activeTab, setActiveTab] = useState<'overview' | 'contents'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'contents' | 'chat' | 'students'>(
+    isLiveMode ? 'chat' : 'overview',
+  );
+  const [chatDraft, setChatDraft] = useState('');
+  const [isDoubtMode, setIsDoubtMode] = useState(false);
+  const [showStudentsList, setShowStudentsList] = useState(false);
+  const handRaised = Boolean(handRaisedByCourse[course.id]);
+
+  useEffect(() => {
+    if (!isLiveMode) return;
+    const timer = setInterval(() => {
+      const deltas = [1, 2, -1, 1, 0, -1, 2];
+      const delta = deltas[Math.floor(Math.random() * deltas.length)] ?? 1;
+      adjustLiveViewers(course.id, delta);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [adjustLiveViewers, course.id, isLiveMode]);
+
+  useEffect(() => {
+    if (!isLiveMode) return;
+    const demoStream = [
+      { sender: 'Sneha Patel', text: 'Ma’am, can we solve one more example on indeterminate forms?', type: 'doubt' as const, isTeacher: false },
+      { sender: 'Ananya Ma’am', text: 'Sure Sneha! Let’s solve lim(x→0) (sin x - x)/x³ next.', type: 'chat' as const, isTeacher: true },
+      { sender: 'Vikram Singh', text: 'Got it! Answer is -1/6.', type: 'chat' as const, isTeacher: false },
+      { sender: 'Kavya Nair', text: 'Thank you ma’am, this shortcut saved so much time!', type: 'chat' as const, isTeacher: false },
+    ];
+    let idx = 0;
+    const chatTimer = setInterval(() => {
+      if (idx >= demoStream.length) {
+        clearInterval(chatTimer);
+        return;
+      }
+      const next = demoStream[idx]!;
+      idx += 1;
+      sendLiveChatMessage(course.id, next.sender, next.text, next.type, next.isTeacher, false);
+    }, 7000);
+    return () => clearInterval(chatTimer);
+  }, [course.id, isLiveMode, sendLiveChatMessage]);
   const [liked, setLiked] = useState(false);
   const [saved, setSaved] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -578,17 +653,27 @@ export default function WatchVideoScreen() {
               paddingVertical: fsPadY,
             },
           ]}>
-          {/* Top Row: Minimize + Cast + More */}
+          {/* Top Row: Minimize + Live Badge + Cast + More */}
           <View style={styles.playerTopRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={fullscreenMode ? 'Exit fullscreen' : 'Back'}
-              hitSlop={10}
-              onPress={() =>
-                fullscreenMode ? setIsFullscreen(false) : handleBackFromWatch()
-              }>
-              <ChevronDown size={24} color="#FFFFFF" />
-            </Pressable>
+            <View style={styles.playerTopLeft}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={fullscreenMode ? 'Exit fullscreen' : 'Back'}
+                hitSlop={10}
+                onPress={() =>
+                  fullscreenMode ? setIsFullscreen(false) : handleBackFromWatch()
+                }>
+                <ChevronDown size={24} color="#FFFFFF" />
+              </Pressable>
+              {isLiveMode && course.liveSession ? (
+                <View style={styles.playerLiveBadge}>
+                  <View style={styles.playerLiveDot} />
+                  <Text style={styles.playerLiveText}>
+                    {t.liveNow} · {course.liveSession.viewerCount}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
 
             <View style={styles.playerTopRight}>
               <Pressable
@@ -783,165 +868,180 @@ export default function WatchVideoScreen() {
         />
         <Animated.View
           style={[
-              isSidebar
-                ? [
-                  styles.sidebarContainer,
-                  {
-                    backgroundColor: colors.surface,
-                    width: Math.min(310, Math.round(fsWidth * 0.48)),
-                    paddingRight: Math.max(insets.top, insets.bottom, 12),
-                    transform: [{ translateX: sheetTranslateX }],
-                  },
-                ]
-                : [
-                  styles.sheetContainer,
-                  {
-                    backgroundColor: colors.surface,
-                    transform: [{ translateY: sheetTranslateY }],
-                  },
-                ],
-            ]}>
-            <ScrollView
-              bounces={false}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={isSidebar ? styles.sidebarContent : undefined}>
-              <SafeAreaView edges={isSidebar ? [] : ['bottom']}>
-                {!isSidebar ? (
-                  <View style={[styles.sheetHandle, { backgroundColor: colors.border }]} />
-                ) : null}
+            isSidebar
+              ? [
+                styles.sidebarContainer,
+                {
+                  backgroundColor: colors.surface,
+                  width: Math.min(310, Math.round(fsWidth * 0.48)),
+                  paddingRight: Math.max(insets.top, insets.bottom, 12),
+                  transform: [{ translateX: sheetTranslateX }],
+                },
+              ]
+              : [
+                styles.sheetContainer,
+                {
+                  backgroundColor: colors.surface,
+                  transform: [{ translateY: sheetTranslateY }],
+                },
+              ],
+          ]}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={isSidebar ? styles.sidebarContent : undefined}>
+            <SafeAreaView edges={isSidebar ? [] : ['bottom']}>
+              {!isSidebar ? (
+                <View style={[styles.sheetHandle, { backgroundColor: colors.border }]} />
+              ) : null}
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() =>
-                    closeMoreMenu(() => setAudioOnly((prev) => !prev))
-                  }>
-                  {audioOnly ? (
-                    <Volume2 size={21} color={colors.textSecondary} />
-                  ) : (
-                    <VolumeX size={21} color={colors.textSecondary} />
-                  )}
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    {t.audioOnly} ({audioOnly ? t.on : t.off})
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() =>
+                  closeMoreMenu(() => setAudioOnly((prev) => !prev))
+                }>
+                {audioOnly ? (
+                  <Volume2 size={21} color={colors.textSecondary} />
+                ) : (
+                  <VolumeX size={21} color={colors.textSecondary} />
+                )}
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  {t.audioOnly} ({audioOnly ? t.on : t.off})
+                </Text>
+              </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() => {
-                    setCaptionsEnabled(true);
-                    setCaptionLang((prev) => (prev === 'en' ? 'hi' : 'en'));
-                  }}>
-                  <Languages size={21} color={colors.textSecondary} />
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    Captions: {captionLang === 'en' ? 'English' : 'Hinglish'}
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() => {
+                  setCaptionsEnabled(true);
+                  setCaptionLang((prev) => (prev === 'en' ? 'hi' : 'en'));
+                }}>
+                <Languages size={21} color={colors.textSecondary} />
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  Captions: {captionLang === 'en' ? 'English' : 'Hinglish'}
+                </Text>
+              </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() =>
-                    closeMoreMenu(() =>
-                      Alert.alert(
-                        'Certificates',
-                        'Complete all lectures in this course to unlock your Pranavone certificate.',
-                      ),
-                    )
-                  }>
-                  <Award size={21} color={colors.textSecondary} />
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    {t.getCertificates}
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() =>
+                  closeMoreMenu(() =>
+                    Alert.alert(
+                      'Certificates',
+                      'Complete all lectures in this course to unlock your Pranavone certificate.',
+                    ),
+                  )
+                }>
+                <Award size={21} color={colors.textSecondary} />
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  {t.getCertificates}
+                </Text>
+              </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() =>
-                    closeMoreMenu(() =>
-                      Alert.alert(
-                        'Added to Profile',
-                        `${course.title} has been added to your learning profile.`,
-                      ),
-                    )
-                  }>
-                  <Plus size={21} color={colors.textSecondary} />
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    {t.addToProfile}
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() =>
+                  closeMoreMenu(() =>
+                    Alert.alert(
+                      'Added to Profile',
+                      `${course.title} has been added to your learning profile.`,
+                    ),
+                  )
+                }>
+                <Plus size={21} color={colors.textSecondary} />
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  {t.addToProfile}
+                </Text>
+              </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() =>
-                    closeMoreMenu(() =>
-                      Alert.alert(
-                        t.getHelp,
-                        'For video playback or course questions, contact support@pranavone.com.',
-                      ),
-                    )
-                  }>
-                  <HelpCircle size={21} color={colors.textSecondary} />
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    {t.getHelp}
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() =>
+                  closeMoreMenu(() =>
+                    Alert.alert(
+                      t.getHelp,
+                      'For video playback or course questions, contact support@pranavone.com.',
+                    ),
+                  )
+                }>
+                <HelpCircle size={21} color={colors.textSecondary} />
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  {t.getHelp}
+                </Text>
+              </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() =>
-                    setQualityIndex((prev) => (prev + 1) % QUALITY_OPTIONS.length)
-                  }>
-                  <Download size={21} color={colors.textSecondary} />
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    {t.downloadQuality}: {QUALITY_OPTIONS[qualityIndex]}
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() =>
+                  setQualityIndex((prev) => (prev + 1) % QUALITY_OPTIONS.length)
+                }>
+                <Download size={21} color={colors.textSecondary} />
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  {t.downloadQuality}: {QUALITY_OPTIONS[qualityIndex]}
+                </Text>
+              </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: colors.chip },
-                  ]}
-                  onPress={() => closeMoreMenu()}>
-                  <X size={21} color={colors.textSecondary} />
-                  <Text style={[styles.sheetRowText, { color: colors.text }]}>
-                    {t.cancel}
-                  </Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.chip },
+                ]}
+                onPress={() => closeMoreMenu()}>
+                <X size={21} color={colors.textSecondary} />
+                <Text style={[styles.sheetRowText, { color: colors.text }]}>
+                  {t.cancel}
+                </Text>
+              </Pressable>
             </SafeAreaView>
           </ScrollView>
         </Animated.View>
       </Animated.View>
     ) : null;
 
+  const liveMessages = chatByCourse[course.id] ?? getInitialLiveChat();
+
+  const handleSendChat = () => {
+    if (!chatDraft.trim()) return;
+    sendLiveChatMessage(
+      course.id,
+      studentName,
+      chatDraft,
+      isDoubtMode ? 'doubt' : 'chat',
+    );
+    setChatDraft('');
+    setIsDoubtMode(false);
+  };
+
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: isDark ? '#0F0F0F' : '#FFFFFF' }]}
-      edges={['top', 'bottom']}>
+      edges={['top', 'bottom']}
+      onTouchStart={() => Keyboard.dismiss()}>
       <StatusBar
         hidden={isFullscreen}
         barStyle={isDark || isFullscreen ? 'light-content' : 'dark-content'}
@@ -1070,31 +1170,446 @@ export default function WatchVideoScreen() {
               </Text>
             </Pressable>
 
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'contents' }}
-              style={[
-                styles.tabBtn,
-                activeTab === 'contents' && { borderBottomColor: colors.text },
-              ]}
-              onPress={() => setActiveTab('contents')}>
-              <Text
+            {isLiveMode ? (
+              <>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeTab === 'chat' }}
+                  style={[
+                    styles.tabBtn,
+                    activeTab === 'chat' && { borderBottomColor: colors.text },
+                  ]}
+                  onPress={() => setActiveTab('chat')}>
+                  <Text
+                    style={[
+                      styles.tabText,
+                      { color: colors.textMuted },
+                      activeTab === 'chat' && { color: colors.text },
+                    ]}>
+                    {t.liveChat}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeTab === 'students' }}
+                  style={[
+                    styles.tabBtn,
+                    activeTab === 'students' && { borderBottomColor: colors.text },
+                  ]}
+                  onPress={() => setActiveTab('students')}>
+                  <Text
+                    style={[
+                      styles.tabText,
+                      { color: colors.textMuted },
+                      activeTab === 'students' && { color: colors.text },
+                    ]}>
+                    Students ({course.liveSession?.viewerCount ?? 1})
+                  </Text>
+                </Pressable>
+              </>
+            ) : (
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeTab === 'contents' }}
                 style={[
-                  styles.tabText,
-                  { color: colors.textMuted },
-                  activeTab === 'contents' && { color: colors.text },
-                ]}>
-                {t.contents}
-              </Text>
-            </Pressable>
+                  styles.tabBtn,
+                  activeTab === 'contents' && { borderBottomColor: colors.text },
+                ]}
+                onPress={() => setActiveTab('contents')}>
+                <Text
+                  style={[
+                    styles.tabText,
+                    { color: colors.textMuted },
+                    activeTab === 'contents' && { color: colors.text },
+                  ]}>
+                  {t.contents}
+                </Text>
+              </Pressable>
+            )}
           </View>
         </View>
 
-        {activeTab === 'overview' ? (
+        {activeTab === 'students' && isLiveMode ? (
+          <View style={styles.chatSection}>
+            <View
+              style={[
+                styles.studentsCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.studentsCardTitle, { color: colors.text }]}>
+                Live Classroom ({course.liveSession?.viewerCount ?? 1} {t.watching})
+              </Text>
+
+              {/* Instructor Row */}
+              <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
+                <View style={[styles.chatAvatar, { backgroundColor: colors.accent }]}>
+                  <Text
+                    style={[
+                      styles.chatAvatarText,
+                      { color: isDark ? '#0F0F0F' : '#FFFFFF' },
+                    ]}>
+                    {(course.liveSession?.instructor ?? 'T').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.studentInfo}>
+                  <Text style={[styles.studentNameText, { color: colors.text }]}>
+                    {course.liveSession?.instructor}
+                  </Text>
+                  <Text style={[styles.studentSubText, { color: colors.accent }]}>
+                    Instructor · Teaching Live
+                  </Text>
+                </View>
+              </View>
+
+              {/* Current Student (You) */}
+              <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
+                <View style={[styles.chatAvatar, { backgroundColor: colors.accentSoft }]}>
+                  <Text style={[styles.chatAvatarText, { color: colors.accent }]}>
+                    {studentName.charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.studentInfo}>
+                  <Text style={[styles.studentNameText, { color: colors.text }]}>
+                    {studentName} (You)
+                  </Text>
+                  <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
+                    {handRaised ? '✋ Hand Raised' : 'Watching live'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Classmates */}
+              {DEMO_LIVE_STUDENTS.map((student) => (
+                <View
+                  key={student.id}
+                  style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
+                  <View style={[styles.chatAvatar, { backgroundColor: colors.chip }]}>
+                    <Text style={[styles.chatAvatarText, { color: colors.text }]}>
+                      {student.name.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.studentInfo}>
+                    <Text style={[styles.studentNameText, { color: colors.text }]}>
+                      {student.name}
+                    </Text>
+                    <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
+                      {student.city}
+                      {student.handRaised ? ' · ✋ Hand Raised' : ''}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+
+              <Text style={[styles.studentsMoreText, { color: colors.textMuted }]}>
+                + {Math.max(0, (course.liveSession?.viewerCount ?? 10) - DEMO_LIVE_STUDENTS.length - 1)} more students watching
+              </Text>
+            </View>
+          </View>
+        ) : activeTab === 'chat' && isLiveMode ? (
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.chatSection}>
+            {/* Real-time Watching Count + Students List Toggle + Raise Hand Bar */}
+            <View
+              style={[
+                styles.liveControlsBar,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Toggle students list"
+                style={styles.liveWatchingWrap}
+                onPress={() => setShowStudentsList((prev) => !prev)}>
+                <View style={[styles.livePulseDot, { backgroundColor: colors.accent }]} />
+                <Users size={15} color={colors.accent} />
+                <Text style={[styles.liveWatchingText, { color: colors.text }]}>
+                  {course.liveSession?.viewerCount ?? 1} {t.watching}
+                </Text>
+                <Text style={[styles.studentsToggleLink, { color: colors.accent }]}>
+                  {showStudentsList ? 'Hide' : 'Students'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={handRaised ? 'Lower hand' : 'Raise hand'}
+                style={({ pressed }) => [
+                  styles.raiseHandBtn,
+                  {
+                    borderColor: colors.accent,
+                    backgroundColor: handRaised ? colors.accent : colors.accentSoft,
+                  },
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => toggleRaiseHand(course.id, studentName)}>
+                <Hand
+                  size={15}
+                  color={handRaised ? (isDark ? '#0F0F0F' : '#FFFFFF') : colors.accent}
+                />
+                <Text
+                  style={[
+                    styles.raiseHandText,
+                    {
+                      color: handRaised
+                        ? isDark
+                          ? '#0F0F0F'
+                          : '#FFFFFF'
+                        : colors.accent,
+                    },
+                  ]}>
+                  {handRaised ? 'Hand Raised' : 'Raise Hand'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {showStudentsList ? (
+              <View
+                style={[
+                  styles.studentsCard,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
+                <Text style={[styles.studentsCardTitle, { color: colors.text }]}>
+                  Live Classroom ({course.liveSession?.viewerCount ?? 1})
+                </Text>
+
+                {/* Instructor Row */}
+                <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
+                  <View style={[styles.chatAvatar, { backgroundColor: colors.accent }]}>
+                    <Text
+                      style={[
+                        styles.chatAvatarText,
+                        { color: isDark ? '#0F0F0F' : '#FFFFFF' },
+                      ]}>
+                      {(course.liveSession?.instructor ?? 'T').charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.studentInfo}>
+                    <Text style={[styles.studentNameText, { color: colors.text }]}>
+                      {course.liveSession?.instructor}
+                    </Text>
+                    <Text style={[styles.studentSubText, { color: colors.accent }]}>
+                      Instructor · Teaching Live
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Current Student (You) */}
+                <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
+                  <View style={[styles.chatAvatar, { backgroundColor: colors.accentSoft }]}>
+                    <Text style={[styles.chatAvatarText, { color: colors.accent }]}>
+                      {studentName.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.studentInfo}>
+                    <Text style={[styles.studentNameText, { color: colors.text }]}>
+                      {studentName} (You)
+                    </Text>
+                    <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
+                      {handRaised ? '✋ Hand Raised' : 'Watching live'}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Classmates */}
+                {DEMO_LIVE_STUDENTS.map((student) => (
+                  <View
+                    key={student.id}
+                    style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
+                    <View style={[styles.chatAvatar, { backgroundColor: colors.chip }]}>
+                      <Text style={[styles.chatAvatarText, { color: colors.text }]}>
+                        {student.name.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={styles.studentInfo}>
+                      <Text style={[styles.studentNameText, { color: colors.text }]}>
+                        {student.name}
+                      </Text>
+                      <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
+                        {student.city}
+                        {student.handRaised ? ' · ✋ Hand Raised' : ''}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+
+                <Text style={[styles.studentsMoreText, { color: colors.textMuted }]}>
+                  + {Math.max(0, (course.liveSession?.viewerCount ?? 10) - DEMO_LIVE_STUDENTS.length - 1)} more students watching
+                </Text>
+              </View>
+            ) : null}
+
+            <View
+              style={[
+                styles.chatPinnedBanner,
+                { backgroundColor: colors.accentSoft, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.chatPinnedText, { color: colors.accent }]}>
+                {course.liveSession?.instructor} · {course.liveSession?.title}
+              </Text>
+            </View>
+
+            <View style={styles.chatList}>
+              {liveMessages.map((msg) => (
+                <View
+                  key={msg.id}
+                  style={[
+                    styles.chatRow,
+                    {
+                      backgroundColor: msg.isTeacher
+                        ? colors.accentSoft
+                        : msg.type === 'doubt'
+                          ? isDark
+                            ? '#1E293B'
+                            : '#F0F7FF'
+                          : colors.surface,
+                      borderColor:
+                        msg.isTeacher || msg.type === 'doubt' || msg.type === 'hand'
+                          ? colors.accent
+                          : colors.border,
+                    },
+                  ]}>
+                  <View
+                    style={[
+                      styles.chatAvatar,
+                      {
+                        backgroundColor: msg.isTeacher
+                          ? colors.accent
+                          : msg.isSelf
+                            ? colors.accentSoft
+                            : colors.chip,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.chatAvatarText,
+                        {
+                          color: msg.isTeacher
+                            ? isDark
+                              ? '#0F0F0F'
+                              : '#FFFFFF'
+                            : colors.accent,
+                        },
+                      ]}>
+                      {msg.sender.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.chatBody}>
+                    <View style={styles.chatMetaRow}>
+                      <Text
+                        style={[
+                          styles.chatSender,
+                          { color: msg.isTeacher ? colors.accent : colors.text },
+                        ]}>
+                        {msg.sender}
+                      </Text>
+                      {msg.isTeacher ? (
+                        <View style={[styles.teacherPill, { backgroundColor: colors.accent }]}>
+                          <Text
+                            style={[
+                              styles.teacherPillText,
+                              isDark && { color: '#0F0F0F' },
+                            ]}>
+                            Instructor
+                          </Text>
+                        </View>
+                      ) : null}
+                      {msg.type === 'doubt' ? (
+                        <View style={[styles.teacherPill, { backgroundColor: colors.accent }]}>
+                          <Text
+                            style={[
+                              styles.teacherPillText,
+                              isDark && { color: '#0F0F0F' },
+                            ]}>
+                            Doubt
+                          </Text>
+                        </View>
+                      ) : null}
+                      {msg.type === 'hand' ? (
+                        <View style={[styles.teacherPill, { backgroundColor: colors.accentSoft }]}>
+                          <Text style={[styles.teacherPillText, { color: colors.accent }]}>
+                            ✋ Hand Raised
+                          </Text>
+                        </View>
+                      ) : null}
+                      <Text style={[styles.chatTime, { color: colors.textMuted }]}>
+                        · {msg.time}
+                      </Text>
+                    </View>
+                    <Text style={[styles.chatMessageText, { color: colors.text }]}>
+                      {msg.text}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+
+            <View
+              style={[
+                styles.chatInputBar,
+                { backgroundColor: colors.surface, borderTopColor: colors.border },
+              ]}
+              onTouchStart={(e) => e.stopPropagation()}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Mark as doubt"
+                style={({ pressed }) => [
+                  styles.doubtToggleBtn,
+                  {
+                    borderColor: isDoubtMode ? colors.accent : colors.border,
+                    backgroundColor: isDoubtMode ? colors.accentSoft : colors.chip,
+                  },
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => setIsDoubtMode((prev) => !prev)}>
+                <HelpCircle
+                  size={16}
+                  color={isDoubtMode ? colors.accent : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.doubtToggleText,
+                    { color: isDoubtMode ? colors.accent : colors.textSecondary },
+                  ]}>
+                  Doubt
+                </Text>
+              </Pressable>
+
+              <TextInput
+                style={[
+                  styles.chatInput,
+                  {
+                    backgroundColor: colors.inputBg,
+                    color: colors.text,
+                    borderColor: isDoubtMode ? colors.accent : colors.border,
+                  },
+                ]}
+                placeholder={isDoubtMode ? 'Ask your doubt to teacher...' : t.typeLiveMessage}
+                placeholderTextColor={colors.textMuted}
+                value={chatDraft}
+                onChangeText={setChatDraft}
+                returnKeyType="send"
+                onSubmitEditing={handleSendChat}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send chat message"
+                style={({ pressed }) => [
+                  styles.chatSendBtn,
+                  { backgroundColor: colors.accent },
+                  pressed && styles.pressed,
+                ]}
+                onPress={handleSendChat}>
+                <Send size={18} color={isDark ? '#0F0F0F' : '#FFFFFF'} />
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
+        ) : activeTab === 'overview' ? (
           <>
             <View style={styles.overviewBody}>
               <Text style={[styles.metaDate, { color: colors.text }]}>
-                {course.duration} · {course.startedOn}
+                {isLiveMode && course.liveSession
+                  ? `${t.liveNow} · ${course.liveSession.instructor} · ${course.liveSession.viewerCount} ${t.watching}`
+                  : `${course.duration} · ${course.startedOn}`}
               </Text>
               <Text
                 numberOfLines={expanded ? undefined : 3}
@@ -1115,14 +1630,16 @@ export default function WatchVideoScreen() {
               </Pressable>
             </View>
 
-            <View style={[styles.dividerBand, { backgroundColor: colors.surfaceAlt }]} />
+            {!isLiveMode ? (
+              <>
+                <View style={[styles.dividerBand, { backgroundColor: colors.surfaceAlt }]} />
 
-            {/* Related to this content (Remaining Lectures Step by Step) */}
-            <View style={styles.relatedSection}>
-              <Text style={[styles.relatedHeading, { color: colors.text }]}>
-                {t.relatedContent}
-              </Text>
-              {remainingVideos.map((nextVideo, idx) => (
+                {/* Related to this content (Remaining Lectures Step by Step) */}
+                <View style={styles.relatedSection}>
+                  <Text style={[styles.relatedHeading, { color: colors.text }]}>
+                    {t.relatedContent}
+                  </Text>
+                  {remainingVideos.map((nextVideo, idx) => (
                 <Pressable
                   key={nextVideo.id}
                   accessibilityRole="button"
@@ -1150,7 +1667,9 @@ export default function WatchVideoScreen() {
                   </View>
                 </Pressable>
               ))}
-            </View>
+                </View>
+              </>
+            ) : null}
           </>
         ) : (
           <View style={styles.contentsList}>
@@ -1611,5 +2130,207 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
     color: '#1F2937',
+  },
+  playerTopLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  playerLiveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: BLUE,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  playerLiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
+  },
+  playerLiveText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  chatSection: {
+    padding: 14,
+    gap: 12,
+  },
+  chatPinnedBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  chatPinnedText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  chatList: {
+    gap: 8,
+  },
+  chatRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  chatAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatAvatarText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  chatBody: {
+    flex: 1,
+    gap: 3,
+  },
+  chatMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chatSender: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  teacherPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+  },
+  teacherPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  chatTime: {
+    fontSize: 11,
+  },
+  chatMessageText: {
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  chatInputBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+  },
+  chatInput: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 14,
+  },
+  chatSendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  liveControlsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  liveWatchingWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  livePulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  liveWatchingText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  raiseHandBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  raiseHandText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  doubtToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 44,
+    paddingHorizontal: 11,
+    borderRadius: 22,
+    borderWidth: 1,
+  },
+  doubtToggleText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  studentsToggleLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 4,
+  },
+  studentsCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  studentsCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  studentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+  },
+  studentInfo: {
+    flex: 1,
+    gap: 1,
+  },
+  studentNameText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  studentSubText: {
+    fontSize: 11.5,
+  },
+  studentsMoreText: {
+    fontSize: 12,
+    fontWeight: '500',
+    textAlign: 'center',
+    paddingTop: 4,
   },
 });

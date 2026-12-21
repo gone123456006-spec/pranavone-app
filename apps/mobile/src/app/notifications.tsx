@@ -12,6 +12,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
   Modal,
   Pressable,
   StyleSheet,
@@ -173,7 +174,8 @@ export default function NotificationsScreen() {
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.bg }]}
-      edges={['top', 'bottom']}>
+      edges={['top', 'bottom']}
+      onTouchStart={() => Keyboard.dismiss()}>
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
@@ -215,7 +217,8 @@ export default function NotificationsScreen() {
           style={[
             styles.searchBar,
             { backgroundColor: colors.inputBg, borderColor: colors.border },
-          ]}>
+          ]}
+          onTouchStart={(e) => e.stopPropagation()}>
           <Search size={19} color={colors.textMuted} />
           <TextInput
             style={[styles.searchInput, { color: colors.text }]}
@@ -242,6 +245,7 @@ export default function NotificationsScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         renderItem={({ item }) => (
           <Pressable
             accessibilityRole="button"

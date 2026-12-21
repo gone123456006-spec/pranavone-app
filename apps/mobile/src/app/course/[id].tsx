@@ -19,7 +19,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { COURSES_DATA, type CourseVideo } from '@/data/courses';
+import { type CourseVideo } from '@/data/courses';
+import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
@@ -29,12 +30,13 @@ const BLUE_LIGHT = '#E8F1FA';
 export default function CourseDetailScreen() {
   const router = useRouter();
   const { t } = useTranslation();
-  const { colors } = useAppTheme();
+  const { isDark, colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{ id?: string }>();
+  const courses = useCoursesStore((s) => s.courses);
 
   const course =
-    COURSES_DATA.find((c) => c.id === params.id) ?? COURSES_DATA[0]!;
+    courses.find((c) => c.id === params.id) ?? courses[0]!;
 
   const [activeVideo, setActiveVideo] = useState<CourseVideo>(
     course.videos[0]!,
@@ -55,6 +57,13 @@ export default function CourseDetailScreen() {
     router.push({
       pathname: '/course/watch',
       params: { courseId: course.id, videoId: video.id },
+    });
+  };
+
+  const handleJoinLive = () => {
+    router.push({
+      pathname: '/course/watch',
+      params: { courseId: course.id, mode: 'live' },
     });
   };
 
@@ -97,14 +106,20 @@ export default function CourseDetailScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Play ${activeVideo.title}`}
             style={[styles.posterOverlay, { backgroundColor: course.bannerBg }]}
-            onPress={() => handlePlayVideo(activeVideo)}>
+            onPress={() =>
+              course.liveSession?.isLive
+                ? handleJoinLive()
+                : handlePlayVideo(activeVideo)
+            }>
             <View style={styles.posterPlayBtn}>
               <Play size={26} color="#FFFFFF" fill="#FFFFFF" />
             </View>
             <Text numberOfLines={1} style={styles.posterTitle}>
-              {activeVideo.title}
+              {course.liveSession?.isLive ? course.liveSession.title : activeVideo.title}
             </Text>
-            <Text style={styles.posterHint}>{t.tapToStartWatching}</Text>
+            <Text style={styles.posterHint}>
+              {course.liveSession?.isLive ? t.joinLive : t.tapToStartWatching}
+            </Text>
           </Pressable>
         )}
       </View>
@@ -197,6 +212,51 @@ export default function CourseDetailScreen() {
 
         {activeTab === 'contents' ? (
           <View style={[styles.contentsCard, { backgroundColor: colors.surface }]}>
+            {course.liveSession?.isLive ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={course.liveSession.title}
+                style={({ pressed }) => [
+                  styles.liveBannerRow,
+                  { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                  pressed && styles.pressed,
+                ]}
+                onPress={handleJoinLive}>
+                <View style={[styles.liveBadge, { backgroundColor: colors.accent }]}>
+                  <View
+                    style={[
+                      styles.liveDot,
+                      isDark && { backgroundColor: '#0F0F0F' },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.liveBadgeText,
+                      isDark && { color: '#0F0F0F' },
+                    ]}>
+                    {t.liveNow}
+                  </Text>
+                </View>
+                <View style={styles.videoInfo}>
+                  <Text style={[styles.videoChapter, { color: colors.accent }]}>
+                    {course.liveSession.instructor} · {course.liveSession.viewerCount} {t.watching}
+                  </Text>
+                  <Text numberOfLines={2} style={[styles.videoTitle, { color: colors.text }]}>
+                    {course.liveSession.title}
+                  </Text>
+                </View>
+                <View style={[styles.liveJoinPill, { backgroundColor: colors.accent }]}>
+                  <Text
+                    style={[
+                      styles.liveJoinPillText,
+                      isDark && { color: '#0F0F0F' },
+                    ]}>
+                    {t.joinLive}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
+
             <Text style={[styles.sectionTitle, { color: colors.text }]}>
               {t.contents} ({course.videos.length})
             </Text>
@@ -510,5 +570,45 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  liveBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: BLUE,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
+  },
+  liveBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  liveJoinPill: {
+    backgroundColor: BLUE,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  liveJoinPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });
