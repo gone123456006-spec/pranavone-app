@@ -28,8 +28,9 @@ android/app/build/
 *.mobileprovision
 *.orig.*
 
-# Large local demo media
+# Large local demo media & dev uploads
 apps/mobile/assets/videos/
+apps/backend/uploads/
 
 # Logs
 logs/
