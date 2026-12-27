@@ -1,5 +1,6 @@
 import type { Response } from 'express';
 import { z } from 'zod';
+import { isMongoConnected } from '../middleware/admin.middleware';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { AppError } from '../middleware/error.middleware';
 import {
@@ -8,6 +9,7 @@ import {
   UserKeyPair,
   UserSettings,
 } from '../models';
+import { devAuthStore } from '../services/dev-store.service';
 
 export const updateSettingsSchema = z.object({
   language: z.string().trim().min(2).max(20).optional(),
@@ -76,6 +78,14 @@ export async function listNotificationsHandler(
   res: Response,
 ): Promise<void> {
   if (!req.auth) throw new AppError('Authentication required.', 401, 'UNAUTHORIZED');
+  if (!isMongoConnected()) {
+    const items = Array.from(devAuthStore.notifications.values())
+      .filter((n) => n.userId === req.auth?.userId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, 50);
+    res.status(200).json({ success: true, data: items });
+    return;
+  }
   const items = await Notification.find({ userId: req.auth.userId })
     .sort({ createdAt: -1 })
     .limit(50)
@@ -89,6 +99,15 @@ export async function markNotificationReadHandler(
 ): Promise<void> {
   if (!req.auth) throw new AppError('Authentication required.', 401, 'UNAUTHORIZED');
   const id = String(req.params.id ?? '');
+  if (!isMongoConnected()) {
+    const item = devAuthStore.notifications.get(id);
+    if (!item || item.userId !== req.auth.userId) {
+      throw new AppError('Notification not found.', 404, 'NOT_FOUND');
+    }
+    item.read = true;
+    res.status(200).json({ success: true, data: item });
+    return;
+  }
   const updated = await Notification.findOneAndUpdate(
     { _id: id, userId: req.auth.userId },
     { $set: { read: true } },

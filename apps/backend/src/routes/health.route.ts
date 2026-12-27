@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { env } from '../config/env';
+import { getKeepAliveStats } from '../services/keep-alive.service';
 
 const MONGOOSE_STATE_MAP: Record<number, string> = {
   0: 'disconnected',
@@ -24,6 +25,7 @@ healthRouter.get('/', (_req, res) => {
       timestamp: new Date().toISOString(),
       environment: env.NODE_ENV,
       database,
+      keepAlive: getKeepAliveStats(),
     },
   });
 });

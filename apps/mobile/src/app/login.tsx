@@ -1,10 +1,10 @@
 import axios from 'axios';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, ChevronDown } from 'lucide-react-native';
-import { useState } from 'react';
+import { ChevronDown } from 'lucide-react-native';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -17,10 +17,14 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { api } from '@/lib/api';
+import {
+  isDemoPhoneNumber,
+  sendFirebasePhoneOtp,
+} from '@/lib/firebase-auth';
 import { useTranslation } from '@/store/language.store';
 
-const BLUE = '#0A66C2';
-const BLUE_DISABLED = '#A8C9EA';
+const BLUE = '#000000';
+const BLUE_DISABLED = '#9CA3AF';
 
 function StudyIllustration({ width }: { width: number }) {
   const svgWidth = Math.min(240, Math.round(width * 0.62));
@@ -29,7 +33,7 @@ function StudyIllustration({ width }: { width: number }) {
       {/* Soft Welcome-blue backdrop */}
       <Path
         d="M36 0H240V125C205 148 135 152 75 135C35 123 18 72 36 0Z"
-        fill="#E8F1FA"
+        fill="#F3F4F6"
       />
       {/* Open Book */}
       <Path
@@ -62,7 +66,7 @@ function StudyIllustration({ width }: { width: number }) {
       <Path d="M55 90L62 100L63 87Z" fill="#FDE68A" stroke="#1E293B" strokeWidth="1" />
       <Circle cx="76" cy="40" r="8" fill="#F2CFA0" />
       <Path d="M68 38C70 30 82 30 84 38Z" fill="#1F2937" />
-      <Path d="M66 50H86L84 74H68L66 50Z" fill="#0A66C2" />
+      <Path d="M66 50H86L84 74H68L66 50Z" fill="#000000" />
       <Path d="M68 74V90H74V74H78V90H84V74Z" fill="#1E3A8A" />
       {/* Right Student with Grad Cap */}
       <Circle cx="164" cy="36" r="8" fill="#F2CFA0" />
@@ -76,64 +80,69 @@ function StudyIllustration({ width }: { width: number }) {
 export default function LoginScreen() {
   const router = useRouter();
   const { t } = useTranslation();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [phone, setPhone] = useState('');
   const [focused, setFocused] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const submittingRef = useRef(false);
 
   const digits = phone.replace(/\D/g, '');
   const isValid = digits.length === 10;
 
-  const handleContinue = async () => {
-    if (!isValid || loading) {
-      if (!isValid) setError(t.invalidPhoneError);
+  const submitPhone = async (targetDigits: string) => {
+    if (targetDigits.length !== 10) {
+      setError(t.invalidPhoneError);
       return;
     }
+    if (submittingRef.current || loading) return;
 
-    const e164Phone = `+91${digits}`;
+    submittingRef.current = true;
+    Keyboard.dismiss();
+    const e164Phone = `+91${targetDigits}`;
     setError('');
     setLoading(true);
     try {
-      await api.post('/auth/send-otp', { phone: e164Phone });
+      if (isDemoPhoneNumber(e164Phone) || Platform.OS === 'web') {
+        await api.post('/auth/send-otp', { phone: e164Phone });
+      } else {
+        await sendFirebasePhoneOtp(e164Phone);
+      }
       router.push({
         pathname: '/otp',
-        params: { identifier: `+91 ${digits}`, phone: e164Phone },
+        params: { identifier: `+91 ${targetDigits}`, phone: e164Phone },
       });
     } catch (err) {
       const msg = axios.isAxiosError(err)
         ? ((err.response?.data as { message?: string } | undefined)?.message ??
           t.sendOtpError)
-        : t.sendOtpError;
+        : err instanceof Error
+          ? err.message
+          : t.sendOtpError;
       setError(msg);
     } finally {
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          {/* Top Section: Back + Illustration */}
-          <View style={styles.topSection}>
-            <View style={[styles.topLeftControls, { paddingTop: insets.top + 10 }]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-                hitSlop={10}
-                style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-                onPress={() => router.back()}>
-                <ArrowLeft size={20} color="#1F2937" />
-              </Pressable>
-            </View>
+  const handleContinue = () => void submitPhone(digits);
 
+  return (
+    <SafeAreaView
+      style={styles.safeArea}
+      edges={['bottom']}
+      onTouchStart={() => Keyboard.dismiss()}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { minHeight: Math.max(540, height - insets.bottom) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+          {/* Top Section: Illustration */}
+          <View style={styles.topSection}>
             <View style={[styles.illustrationWrap, { paddingTop: insets.top }]}>
               <View style={[styles.illustrationTopFill, { height: insets.top }]} />
               <StudyIllustration width={width} />
@@ -148,17 +157,15 @@ export default function LoginScreen() {
               <Text style={styles.tagline}>{t.loginTagline}</Text>
             </View>
 
-            <View style={styles.inputContainer}>
+            <View
+              style={styles.inputContainer}
+              onTouchStart={(e) => e.stopPropagation()}>
               <View
                 style={[
                   styles.inputBox,
                   focused && styles.inputBoxFocused,
                   error ? styles.inputBoxError : null,
                 ]}>
-                <Text style={[styles.floatingLabel, focused && styles.floatingLabelFocused]}>
-                  {t.mobileNumber}
-                </Text>
-
                 <View style={styles.countryPrefix}>
                   <Text style={styles.countryText}>IN +91</Text>
                   <ChevronDown size={14} color="#4B5563" />
@@ -176,8 +183,12 @@ export default function LoginScreen() {
                   onBlur={() => setFocused(false)}
                   onSubmitEditing={handleContinue}
                   onChangeText={(text) => {
-                    setPhone(text.replace(/\D/g, ''));
+                    const cleaned = text.replace(/\D/g, '').slice(0, 10);
+                    setPhone(cleaned);
                     if (error) setError('');
+                    if (cleaned.length === 10) {
+                      void submitPhone(cleaned);
+                    }
                   }}
                 />
               </View>
@@ -212,7 +223,6 @@ export default function LoginScreen() {
             </Text>
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -231,9 +241,8 @@ const styles = StyleSheet.create({
   },
   topSection: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     alignItems: 'flex-start',
-    paddingLeft: 20,
   },
   topLeftControls: {
     paddingTop: 10,
@@ -259,7 +268,7 @@ const styles = StyleSheet.create({
     top: 0,
     right: 0,
     width: '85%',
-    backgroundColor: '#E8F1FA',
+    backgroundColor: '#F3F4F6',
   },
   body: {
     paddingHorizontal: 24,
@@ -298,34 +307,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   inputBox: {
-    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    height: 56,
-    borderRadius: 8,
-    borderWidth: 1.2,
-    borderColor: '#D1D5DB',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
+    height: 54,
+    borderRadius: 12,
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 16,
   },
   inputBoxFocused: {
-    borderColor: BLUE,
+    backgroundColor: '#E5E7EB',
   },
   inputBoxError: {
-    borderColor: '#EF4444',
-  },
-  floatingLabel: {
-    position: 'absolute',
-    top: -10,
-    left: 12,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 6,
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#6B7280',
-  },
-  floatingLabelFocused: {
-    color: BLUE,
+    backgroundColor: '#FEE2E2',
   },
   countryPrefix: {
     flexDirection: 'row',

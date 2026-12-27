@@ -1,4 +1,6 @@
 import axios from 'axios';
+import Constants from 'expo-constants';
+import * as Device from 'expo-device';
 import { useRouter } from 'expo-router';
 import {
   createContext,
@@ -8,9 +10,13 @@ import {
   useEffect,
   useState,
 } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { EmptyStateIllustration } from '@/components/empty-state-illustration';
 import { api } from '@/lib/api';
+import { registerDevicePushToken, unregisterDevicePushToken } from '@/lib/push';
+import { disconnectMobileSocket, getMobileSocket } from '@/lib/socket';
+import { useCoursesStore } from '@/store/courses.store';
 import {
   type AuthProfile,
   type AuthUser,
@@ -70,6 +76,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
       }
 
+      void api
+        .post('/devices/heartbeat', {
+          appVersion: Constants.expoConfig?.version ?? '1.0.0',
+          platform:
+            Platform.OS === 'ios'
+              ? 'ios'
+              : Platform.OS === 'android'
+                ? 'android'
+                : 'web',
+          deviceName: Device.modelName ?? Platform.OS,
+        })
+        .catch(() => {});
+
+      void registerDevicePushToken();
+
       if (fetchedUser.profileCompleted) {
         router.replace({
           pathname: '/home',
@@ -105,7 +126,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void bootstrapSession();
   }, [bootstrapSession]);
 
+  // Real-time Admin Panel -> Mobile App catalog sync
+  useEffect(() => {
+    const socket = getMobileSocket();
+    const handleCatalogUpdate = () => {
+      void useCoursesStore.getState().syncCoursesFromBackend();
+    };
+    socket.on('catalog:updated', handleCatalogUpdate);
+    return () => {
+      socket.off('catalog:updated', handleCatalogUpdate);
+    };
+  }, [user?.id]);
+
   const logout = useCallback(async () => {
+    void unregisterDevicePushToken();
+    disconnectMobileSocket();
     void api.post('/auth/logout', {}, { timeout: 2500 }).catch(() => {});
     await clearSession();
     router.replace('/');
@@ -141,6 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           style={[StyleSheet.absoluteFill, styles.recoveryScreen]}
           edges={['top', 'bottom']}>
           <View style={styles.recoveryCard}>
+            <EmptyStateIllustration variant="server-error" size={184} />
             <Text style={styles.recoveryTitle}>Connection Unavailable</Text>
             <Text style={styles.recoveryText}>{networkError}</Text>
             <Pressable
@@ -200,7 +236,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 46,
     borderRadius: 999,
-    backgroundColor: '#0A66C2',
+    backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
   },

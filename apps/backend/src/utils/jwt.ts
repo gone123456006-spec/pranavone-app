@@ -61,3 +61,36 @@ export function verifyRefreshToken(token: string): RefreshTokenPayload {
   }
   return decoded;
 }
+
+export interface AdminMfaChallengePayload {
+  sub: string;
+  type: 'admin_google_mfa';
+}
+
+export function signAdminMfaChallengeToken(sub: string): string {
+  return jwt.sign({ sub, type: 'admin_google_mfa' }, getSecret('access'), {
+    expiresIn: '5m',
+  });
+}
+
+export function verifyAdminMfaChallengeToken(
+  token: string,
+): AdminMfaChallengePayload {
+  try {
+    const decoded = jwt.verify(
+      token,
+      getSecret('access'),
+    ) as AdminMfaChallengePayload;
+    if (decoded.type !== 'admin_google_mfa' || !decoded.sub) {
+      throw new AppError('Invalid verification session.', 401, 'INVALID_MFA_TOKEN');
+    }
+    return decoded;
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(
+      'Verification session expired. Please sign in again.',
+      401,
+      'MFA_EXPIRED',
+    );
+  }
+}

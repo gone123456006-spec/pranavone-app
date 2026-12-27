@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
 import { useTranslation } from '@/store/language.store';
 
-const BLUE = '#0A66C2';
+const BLUE = '#000000';
 
 function DeskIllustration() {
   return (
@@ -22,7 +22,7 @@ function DeskIllustration() {
       {/* Soft sky backdrop */}
       <Path
         d="M52 24C52 15 59 8 68 8H206C213 8 218 13 218 20V148H72C59 148 52 138 52 124V24Z"
-        fill="#E8F1FA"
+        fill="#F3F4F6"
       />
       {/* Clouds */}
       <Path

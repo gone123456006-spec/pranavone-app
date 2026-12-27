@@ -1,113 +1,498 @@
+'use client';
+
 import {
+  Activity,
+  Bell,
   BookOpen,
-  CreditCard,
-  FileCheck2,
-  GraduationCap,
+  Download,
+  FileText,
+  PlayCircle,
   Radio,
-  ShieldCheck,
-  Sparkles,
+  RefreshCw,
+  Smartphone,
+  UserCheck,
+  UserMinus,
   Users,
+  Video,
 } from 'lucide-react';
+import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { AdminShell } from '@/components/admin-shell';
+import { SkeletonGrid } from '@/components/ui';
+import { adminApi } from '@/lib/api';
+import { useAdminStore } from '@/store/admin.store';
 
-const MODULES = [
-  {
-    title: 'Courses & Curriculum',
-    description: 'Manage Course > Subject > Chapter > Lesson hierarchy and R2 media.',
-    icon: BookOpen,
-  },
-  {
-    title: 'Live Classrooms',
-    description: 'Schedule and host interactive LiveKit WebRTC classes with attendance.',
-    icon: Radio,
-  },
-  {
-    title: 'Tests & Question Bank',
-    description: 'Author MCQs, mock exams, DPPs, and server-timed assessments.',
-    icon: FileCheck2,
-  },
-  {
-    title: 'Students & Teachers',
-    description: 'Manage onboarding profiles, batches, and role-based permissions.',
-    icon: Users,
-  },
-  {
-    title: 'Payments & Enrollments',
-    description: 'Razorpay orders, verified webhooks, coupons, and refunds.',
-    icon: CreditCard,
-  },
-  {
-    title: 'Security & Audit Logs',
-    description: 'Firebase token verification, RBAC enforcement, and audit trails.',
-    icon: ShieldCheck,
-  },
-];
+interface DashboardPayload {
+  cards: {
+    totalRegisteredStudents: number;
+    activeStudents: number;
+    inactiveStudents: number;
+    totalCourses: number;
+    ongoingCourses: number;
+    recordedCourses: number;
+    totalVideos: number;
+    totalPdfs: number;
+    totalAppDownloads: number;
+    currentAppVersion: string;
+    studentsLoggedInToday: number;
+  };
+  analytics: {
+    daily: Array<{ label: string; registrations: number; activeUsers: number }>;
+    weekly: Array<{ label: string; registrations: number }>;
+    monthly: Array<{ label: string; registrations: number }>;
+    totalEnrollments: number;
+    popularCourses: Array<{
+      id: string;
+      title: string;
+      courseType: 'Recorded' | 'Ongoing';
+      targetClass: string;
+      price: number;
+      enrollments: number;
+      status: string;
+    }>;
+  };
+  recentStudents: Array<{
+    id: string;
+    name: string;
+    phone: string;
+    email: string;
+    profileCompleted: boolean;
+    accountStatus: string;
+    platform: string;
+    appVersion: string;
+    createdAt: string;
+  }>;
+  recentLogins: Array<{
+    id: string;
+    studentName: string;
+    phone: string;
+    deviceName: string;
+    platform: string;
+    lastUsedAt: string;
+  }>;
+  latestNotifications: Array<{
+    id: string;
+    title: string;
+    type: string;
+    targetAudience: string;
+    status: string;
+    stats: {
+      totalRecipients: number;
+      deliveredCount: number;
+      clickCount: number;
+    };
+    createdAt: string;
+  }>;
+}
 
-export default function AdminDashboardStarter() {
+export default function AdminDashboardPage() {
+  const admin = useAdminStore((s) => s.admin);
+  const [data, setData] = useState<DashboardPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [range, setRange] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+
+  const fetchDashboard = useCallback(async () => {
+    try {
+      const res = await adminApi.get('/admin/dashboard');
+      setData(res.data.data as DashboardPayload);
+    } catch {
+      // 401 redirects to /login via interceptor; keep UI stable
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!admin) return;
+    const timer = window.setTimeout(() => {
+      void fetchDashboard();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [admin, fetchDashboard]);
+
+  const cards = data
+    ? [
+        {
+          label: 'Students',
+          value: data.cards.totalRegisteredStudents,
+          icon: Users,
+          accent: 'text-[#0866FF] bg-[#E7F3FF] dark:bg-[#1D2D44] dark:text-[#60A5FA]',
+        },
+        {
+          label: 'Active',
+          value: data.cards.activeStudents,
+          icon: UserCheck,
+          accent: 'text-[#057642] bg-[#DCFCE7] dark:bg-[#132A1C] dark:text-[#22C55E]',
+        },
+        {
+          label: 'Inactive',
+          value: data.cards.inactiveStudents,
+          icon: UserMinus,
+          accent: 'text-[#DC2626] bg-[#FEE2E2] dark:bg-[#3B1212] dark:text-[#EF4444]',
+        },
+        {
+          label: 'Today',
+          value: data.cards.studentsLoggedInToday,
+          icon: Activity,
+          accent: 'text-[#1C1E21] bg-[#F0F2F5] dark:bg-[#272727] dark:text-[#F1F1F1]',
+        },
+        {
+          label: 'Courses',
+          value: data.cards.totalCourses,
+          icon: BookOpen,
+          accent: 'text-[#1C1E21] bg-[#F0F2F5] dark:bg-[#272727] dark:text-[#F1F1F1]',
+        },
+        {
+          label: 'Live',
+          value: data.cards.ongoingCourses,
+          icon: Radio,
+          accent: 'text-[#DC2626] bg-[#FEE2E2] dark:bg-[#3B1212] dark:text-[#EF4444]',
+        },
+        {
+          label: 'Recorded',
+          value: data.cards.recordedCourses,
+          icon: PlayCircle,
+          accent: 'text-[#0866FF] bg-[#E7F3FF] dark:bg-[#1D2D44] dark:text-[#60A5FA]',
+        },
+        {
+          label: 'Videos',
+          value: data.cards.totalVideos,
+          icon: Video,
+          accent: 'text-[#1C1E21] bg-[#F0F2F5] dark:bg-[#272727] dark:text-[#F1F1F1]',
+        },
+        {
+          label: 'PDFs',
+          value: data.cards.totalPdfs,
+          icon: FileText,
+          accent: 'text-[#057642] bg-[#DCFCE7] dark:bg-[#132A1C] dark:text-[#22C55E]',
+        },
+        {
+          label: 'Downloads',
+          value: data.cards.totalAppDownloads.toLocaleString('en-IN'),
+          icon: Download,
+          accent: 'text-[#0866FF] bg-[#E7F3FF] dark:bg-[#1D2D44] dark:text-[#60A5FA]',
+        },
+        {
+          label: 'Version',
+          value: `v${data.cards.currentAppVersion}`,
+          icon: Smartphone,
+          accent: 'text-[#1C1E21] bg-[#F0F2F5] dark:bg-[#272727] dark:text-[#F1F1F1]',
+        },
+      ]
+    : [];
+
+  const chartSeries =
+    range === 'daily'
+      ? data?.analytics.daily ?? []
+      : range === 'weekly'
+        ? data?.analytics.weekly ?? []
+        : data?.analytics.monthly ?? [];
+
   return (
-    <div className="min-h-screen bg-white text-zinc-900">
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div>
-              <p className="text-base font-bold tracking-tight text-zinc-900">
-                PRANAV ONE
-              </p>
-              <p className="text-xs text-zinc-500">Admin &amp; Teacher Portal</p>
-            </div>
-          </div>
-
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700">
-            <GraduationCap className="h-3.5 w-3.5" />
-            Foundation Ready
-          </span>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <section className="mb-10 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-8">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">
-            Platform Control Center
-          </p>
-          <h1 className="max-w-2xl text-3xl font-bold tracking-tight text-zinc-900">
-            Admin &amp; Teacher Dashboard
-          </h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-600">
-            Unified operations workspace connected to the PRANAV ONE Express + MongoDB
-            backend. Authentication, RBAC, and feature modules will be wired in
-            upcoming phases.
-          </p>
-        </section>
-
-        <section>
-          <h2 className="mb-4 text-sm font-semibold text-zinc-700">
-            Planned Core Modules
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {MODULES.map((item) => {
-              const Icon = item.icon;
+    <AdminShell
+      title="Overview"
+      actions={
+        <button
+          type="button"
+          onClick={() => void fetchDashboard()}
+          title="Refresh"
+          aria-label="Refresh overview"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#DDDFE2] bg-white text-[#1C1E21] transition-colors hover:bg-[#F0F2F5] dark:border-[#2F2F2F] dark:bg-[#242526] dark:text-[#F1F1F1]"
+        >
+          <RefreshCw className="h-4 w-4" />
+        </button>
+      }
+    >
+      {loading && !data ? (
+        <SkeletonGrid count={8} />
+      ) : data ? (
+        <div className="space-y-6">
+          {/* 11 Overview Metric Cards */}
+          <section className="grid gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+            {cards.map((card) => {
+              const Icon = card.icon;
               return (
                 <div
-                  key={item.title}
-                  className="rounded-xl border border-zinc-200 bg-white p-5 transition-colors hover:border-zinc-300"
+                  key={card.label}
+                  className="flex items-center justify-between rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-2xs dark:border-[#272727] dark:bg-[#181818]"
                 >
-                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-zinc-100 text-zinc-900">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B7280] dark:text-[#AAAAAA]">
+                      {card.label}
+                    </p>
+                    <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-[#111827] dark:text-[#F1F1F1]">
+                      {card.value}
+                    </p>
+                  </div>
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.accent}`}
+                  >
                     <Icon className="h-5 w-5" />
                   </div>
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    {item.title}
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-5 text-zinc-600">
-                    {item.description}
-                  </p>
                 </div>
               );
             })}
-          </div>
-        </section>
-      </main>
-    </div>
+          </section>
+
+          {/* Registrations & Active Users Chart + Popular Courses Chart */}
+          <section className="grid gap-5 lg:grid-cols-3">
+            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 lg:col-span-2 dark:border-[#272727] dark:bg-[#181818]">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#111827] dark:text-[#F1F1F1]">
+                    Student Registrations &amp; Active Logins
+                  </h2>
+                  <p className="text-xs text-[#6B7280] dark:text-[#AAAAAA]">
+                    Daily, weekly, and monthly student onboarding activity
+                  </p>
+                </div>
+                <div className="inline-flex rounded-full bg-[#F3F4F6] p-1 dark:bg-[#272727]">
+                  {(['daily', 'weekly', 'monthly'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRange(r)}
+                      className={`rounded-full px-3 py-1 text-xs font-bold capitalize transition-colors ${
+                        range === r
+                          ? 'bg-black text-white dark:bg-white dark:text-black'
+                          : 'text-[#6B7280] hover:text-[#111827] dark:text-[#AAAAAA]'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={chartSeries}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" opacity={0.4} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Area
+                      type="monotone"
+                      dataKey="registrations"
+                      name="Registrations"
+                      stroke="#0A66C2"
+                      fill="#E8F1FA"
+                      strokeWidth={2.5}
+                    />
+                    {range === 'daily' ? (
+                      <Area
+                        type="monotone"
+                        dataKey="activeUsers"
+                        name="Active Logins"
+                        stroke="#057642"
+                        fill="#ECFDF5"
+                        strokeWidth={2}
+                      />
+                    ) : null}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 dark:border-[#272727] dark:bg-[#181818]">
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-[#111827] dark:text-[#F1F1F1]">
+                    Most Popular Courses
+                  </h2>
+                  <p className="text-xs text-[#6B7280] dark:text-[#AAAAAA]">
+                    Course enrollment statistics
+                  </p>
+                </div>
+                <Link
+                  href="/courses"
+                  className="text-xs font-bold text-[#0A66C2] hover:underline dark:text-[#3EA6FF]"
+                >
+                  Manage
+                </Link>
+              </div>
+
+              <div className="h-48 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.analytics.popularCourses}>
+                    <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+                    <XAxis
+                      dataKey="targetClass"
+                      tick={{ fontSize: 11 }}
+                    />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar
+                      dataKey="enrollments"
+                      name="Students Enrolled"
+                      fill="#111827"
+                      radius={[6, 6, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="mt-3 space-y-2">
+                {data.analytics.popularCourses.slice(0, 3).map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between text-xs"
+                  >
+                    <span className="truncate pr-2 font-semibold text-[#111827] dark:text-[#F1F1F1]">
+                      {c.title}
+                    </span>
+                    <span className="shrink-0 font-bold text-[#057642] dark:text-[#22C55E]">
+                      {c.enrollments} students
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Bottom 3 Panels: Recent Registrations, Recent Logins, Latest Notifications */}
+          <section className="grid gap-5 lg:grid-cols-3">
+            {/* Recent Student Registrations */}
+            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 dark:border-[#272727] dark:bg-[#181818]">
+              <div className="mb-3.5 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#111827] dark:text-[#F1F1F1]">
+                  Recent Student Registrations
+                </h2>
+                <Link
+                  href="/students"
+                  className="text-xs font-bold text-[#0A66C2] hover:underline dark:text-[#3EA6FF]"
+                >
+                  View all
+                </Link>
+              </div>
+
+              {data.recentStudents.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#6B7280]">
+                  No student registrations yet. Sign in from the mobile app to see live records.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E5E7EB] dark:divide-[#272727]">
+                  {data.recentStudents.map((st) => (
+                    <Link
+                      key={st.id}
+                      href={`/students/${st.id}`}
+                      className="flex items-center justify-between py-2.5 hover:opacity-80"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-[#111827] dark:text-[#F1F1F1]">
+                          {st.name}
+                        </p>
+                        <p className="truncate text-[11px] text-[#6B7280]">
+                          {st.phone || st.email} · v{st.appVersion}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+                          st.accountStatus === 'active'
+                            ? 'bg-[#ECFDF5] text-[#057642] dark:bg-[#132A1C] dark:text-[#22C55E]'
+                            : 'bg-[#FEE2E2] text-[#DC2626]'
+                        }`}
+                      >
+                        {st.accountStatus}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Recent Login Activity */}
+            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 dark:border-[#272727] dark:bg-[#181818]">
+              <h2 className="mb-3.5 text-sm font-bold text-[#111827] dark:text-[#F1F1F1]">
+                Recent Login Activity
+              </h2>
+              {data.recentLogins.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#6B7280]">
+                  No active device sessions recorded yet.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E5E7EB] dark:divide-[#272727]">
+                  {data.recentLogins.map((lg) => (
+                    <div
+                      key={lg.id}
+                      className="flex items-center justify-between py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-[#111827] dark:text-[#F1F1F1]">
+                          {lg.studentName}
+                        </p>
+                        <p className="truncate text-[11px] text-[#6B7280]">
+                          {lg.deviceName} ({lg.platform})
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-[#6B7280]">
+                        {new Date(lg.lastUsedAt).toLocaleTimeString('en-IN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Latest Notifications Sent */}
+            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 dark:border-[#272727] dark:bg-[#181818]">
+              <div className="mb-3.5 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#111827] dark:text-[#F1F1F1]">
+                  Latest Notifications Sent
+                </h2>
+                <Link
+                  href="/notifications"
+                  className="text-xs font-bold text-[#0A66C2] hover:underline dark:text-[#3EA6FF]"
+                >
+                  Send new
+                </Link>
+              </div>
+
+              {data.latestNotifications.length === 0 ? (
+                <div className="flex flex-col items-center py-6 text-center">
+                  <Bell className="mb-2 h-5 w-5 text-[#9CA3AF]" />
+                  <p className="text-xs text-[#6B7280]">
+                    No push campaigns dispatched yet.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-[#E5E7EB] dark:divide-[#272727]">
+                  {data.latestNotifications.map((n) => (
+                    <div key={n.id} className="py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-bold text-[#111827] dark:text-[#F1F1F1]">
+                          {n.title}
+                        </p>
+                        <span className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-[10px] font-bold uppercase text-[#374151] dark:bg-[#272727] dark:text-[#AAAAAA]">
+                          {n.status}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                        Delivered: {n.stats.deliveredCount}/{n.stats.totalRecipients} · Clicks:{' '}
+                        {n.stats.clickCount}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </AdminShell>
   );
 }

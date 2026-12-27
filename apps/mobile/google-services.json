@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "245091361128",
+    "project_id": "pranavone-apps",
+    "storage_bucket": "pranavone-apps.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:245091361128:android:a5c16bf910b95fe0cf76dd",
+        "android_client_info": {
+          "package_name": "com.pranavone.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAaUqzOpAHdXQD5zHAFhef8VEJb0KhIYKA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

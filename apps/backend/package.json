@@ -6,9 +6,14 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "build:render": "npm install --include=dev --no-audit && npm run build",
     "start": "node dist/server.js",
+    "seed": "tsx src/scripts/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "NODE_ENV=test tsx --test tests/**/*.test.ts"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   },
   "keywords": [],
   "author": "",

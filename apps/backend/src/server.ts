@@ -2,6 +2,14 @@ import http from 'node:http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { env } from './config/env';
+import {
+  startKeepAliveService,
+  stopKeepAliveService,
+} from './services/keep-alive.service';
+import {
+  startNotificationScheduler,
+  stopNotificationScheduler,
+} from './services/notification-scheduler.service';
 import { initSockets } from './sockets';
 import { logger } from './utils/logger';
 
@@ -10,14 +18,26 @@ async function bootstrap(): Promise<void> {
 
   const app = createApp();
   const server = http.createServer(app);
-  initSockets(server);
 
-  server.listen(env.PORT, () => {
-    logger.info({ port: env.PORT, env: env.NODE_ENV }, 'Backend server listening');
+  // Align HTTP keep-alive timeouts above Render's reverse proxy timeout (60s) to avoid 502s.
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
+  initSockets(server);
+  startNotificationScheduler();
+
+  server.listen(env.PORT, '0.0.0.0', () => {
+    logger.info(
+      { port: env.PORT, env: env.NODE_ENV, render: Boolean(process.env.RENDER) },
+      'Backend server listening',
+    );
+    startKeepAliveService();
   });
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down server');
+    stopKeepAliveService();
+    stopNotificationScheduler();
     server.close(async () => {
       await disconnectDatabase();
       process.exit(0);

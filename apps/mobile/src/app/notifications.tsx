@@ -9,7 +9,7 @@ import {
   User,
   X,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Keyboard,
@@ -22,12 +22,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { EmptyStateIllustration } from '@/components/empty-state-illustration';
+import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#0A66C2';
-const BLUE_LIGHT = '#E8F1FA';
+const BLUE = '#000000';
+const BLUE_LIGHT = '#F3F4F6';
 
 interface NotificationItem {
   id: string;
@@ -47,106 +49,7 @@ export default function NotificationsScreen() {
 
   const [search, setSearch] = useState('');
   const [selectedItem, setSelectedItem] = useState<NotificationItem | null>(null);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([
-    {
-      id: 'welcome-login',
-      title: `Welcome, ${studentName}!`,
-      message: `Hi ${studentName}, you have successfully signed in to Pranavone. Your personalized learning workspace, batches, and practice tests are ready.`,
-      time: 'Just now',
-      read: false,
-    },
-    {
-      id: 'demo-2',
-      title: 'Live Class Starting in 15 Mins',
-      message: 'Physics Doubt Solving & Numericals with Pranav Sir starts at 6:00 PM. Tap to join the live classroom on time.',
-      time: '15m ago',
-      read: false,
-    },
-    {
-      id: 'demo-3',
-      title: 'Daily Practice Paper (DPP #14) Uploaded',
-      message: 'New 20-question Mechanics & Laws of Motion DPP PDF is now available in your Physics batch.',
-      time: '1h ago',
-      read: false,
-    },
-    {
-      id: 'demo-4',
-      title: 'Mock Test #5 Result Published',
-      message: 'Your All-India Practice Test #5 scorecard, accuracy breakdown, and step-by-step solutions are ready to review.',
-      time: '3h ago',
-      read: true,
-    },
-    {
-      id: 'demo-5',
-      title: 'New Lecture: Organic Chemistry',
-      message: 'Chapter 4 Lecture 6: Reaction Mechanisms & Stereochemistry (48 mins) has been added to your course.',
-      time: 'Yesterday',
-      read: true,
-    },
-    {
-      id: 'demo-6',
-      title: 'Weekend Revision Marathon',
-      message: 'Join the 3-hour Sunday Maha-Revision session covering Calculus, Vectors, and Coordinate Geometry.',
-      time: 'Yesterday',
-      read: true,
-    },
-    {
-      id: 'demo-7',
-      title: 'Assignment Due Tomorrow',
-      message: 'Submit your Thermodynamics worksheet before 11:59 PM tomorrow to unlock the solution key.',
-      time: '18/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-8',
-      title: 'Profile Setup Completed',
-      message: `Your study goals and current education level have been saved. Recommendations are tailored for ${studentName}.`,
-      time: '18/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-9',
-      title: 'Formula Sheet PDF Added',
-      message: 'Download the quick-revision Electrostatics & Capacitors formula sheet from your My Batch notes section.',
-      time: '17/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-10',
-      title: 'Attendance Marked: Live Batch',
-      message: 'You attended 58/60 minutes of yesterday’s Mathematics Live Class. Keep up the consistency!',
-      time: '16/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-11',
-      title: 'New Batch Enrollment Open',
-      message: 'Pranavone Rankers Crash Course 2027 batch is now open with live classes, DPPs, and weekly tests.',
-      time: '15/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-12',
-      title: 'Weekly Study Streak: 5 Days',
-      message: 'Great job! You completed 5 consecutive days of lectures and practice quizzes this week.',
-      time: '14/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-13',
-      title: 'Recorded Class Available',
-      message: 'Missed yesterday’s Chemistry live session? Watch the HD recording anytime with 1.5x/2x speed.',
-      time: '13/12/26',
-      read: true,
-    },
-    {
-      id: 'demo-14',
-      title: 'OTP Login Security Alert',
-      message: 'Your Pranavone account was verified via mobile OTP. Contact support if this wasn’t you.',
-      time: '12/12/26',
-      read: true,
-    },
-  ]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,11 +63,42 @@ export default function NotificationsScreen() {
 
   const unreadCount = notifications.filter((item) => !item.read).length;
 
+  useEffect(() => {
+    api
+      .get('/notifications', { timeout: 6000 })
+      .then((res) => {
+        const remote = res.data?.data as
+          | Array<{
+              _id: string;
+              title: string;
+              message: string;
+              read: boolean;
+              createdAt: string;
+            }>
+          | undefined;
+        if (!Array.isArray(remote)) return;
+        const mapped: NotificationItem[] = remote.map((r) => ({
+          id: String(r._id),
+          title: r.title,
+          message: r.message,
+          time: new Date(r.createdAt).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: '2-digit',
+            year: '2-digit',
+          }),
+          read: Boolean(r.read),
+        }));
+        setNotifications(mapped);
+      })
+      .catch(() => {});
+  }, []);
+
   const handleOpenMessage = (item: NotificationItem) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === item.id ? { ...n, read: true } : n)),
     );
     setSelectedItem({ ...item, read: true });
+    void api.post(`/notifications/${item.id}/click`).catch(() => {});
   };
 
   const handleMarkAllRead = () => {
@@ -286,9 +220,7 @@ export default function NotificationsScreen() {
         )}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <View style={[styles.emptyIcon, { backgroundColor: colors.accentSoft }]}>
-              <Bell size={24} color={colors.accent} />
-            </View>
+            <EmptyStateIllustration variant="notifications" size={184} />
             <Text style={[styles.emptyTitle, { color: colors.text }]}>
               {t.noNotifications}
             </Text>

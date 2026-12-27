@@ -59,7 +59,7 @@ const en = {
 
   // OTP
   verification: 'Verification',
-  otpSubtitle: 'Enter the 6-digit code sent to',
+  otpSubtitle: 'Code sent to',
   enterCompleteOtp: 'Please enter the complete 6-digit code.',
   invalidOtp: 'Invalid or expired OTP.',
   resendIn: 'Resend in',
@@ -219,7 +219,7 @@ const hi: TranslationDict = {
   sendOtpError: 'OTP भेजने में असमर्थ। कृपया पुनः प्रयास करें।',
 
   verification: 'सत्यापन',
-  otpSubtitle: 'भेजा गया 6 अंकों का कोड दर्ज करें:',
+  otpSubtitle: 'कोड भेजा गया:',
   enterCompleteOtp: 'कृपया पूरा 6 अंकों का कोड दर्ज करें।',
   invalidOtp: 'अमान्य या समय-सीमा समाप्त OTP।',
   resendIn: 'पुनः भेजें:',
@@ -368,7 +368,7 @@ const hinglish: TranslationDict = {
   sendOtpError: 'OTP send nahi ho paya. Please dobara try karein.',
 
   verification: 'Verification',
-  otpSubtitle: '6-digit code daalein jo bheja gaya hai',
+  otpSubtitle: 'Code bheja gaya:',
   enterCompleteOtp: 'Please poora 6-digit code daalein.',
   invalidOtp: 'Galat ya expire OTP.',
   resendIn: 'Dobara bhejein:',
@@ -517,7 +517,7 @@ const mr: TranslationDict = {
   sendOtpError: 'OTP पाठवता आला नाही. कृपया पुन्हा प्रयत्न करा.',
 
   verification: 'पडताळणी',
-  otpSubtitle: 'पाठवलेला ६ अंकी कोड टाका:',
+  otpSubtitle: 'कोड पाठवला:',
   enterCompleteOtp: 'कृपया पूर्ण ६ अंकी कोड टाका.',
   invalidOtp: 'अवैध किंवा कालबाह्य OTP.',
   resendIn: 'पुन्हा पाठवा:',
@@ -663,7 +663,7 @@ const ta: TranslationDict = {
   sendOtpError: 'OTP அனுப்ப முடியவில்லை. மீண்டும் முயற்சிக்கவும்.',
 
   verification: 'சரிபார்ப்பு',
-  otpSubtitle: 'அனுப்பப்பட்ட 6 இலக்க குறியீட்டை உள்ளிடவும்:',
+  otpSubtitle: 'குறியீடு அனுப்பப்பட்டது:',
   enterCompleteOtp: 'முழு 6 இலக்க குறியீட்டை உள்ளிடவும்.',
   invalidOtp: 'தவறான அல்லது காலாவதியான OTP.',
   resendIn: 'மீண்டும் அனுப்ப:',
@@ -809,7 +809,7 @@ const te: TranslationDict = {
   sendOtpError: 'OTP పంపడం సాధ్యం కాలేదు. మళ్ళీ ప్రయత్నించండి.',
 
   verification: 'ధృవీకరణ',
-  otpSubtitle: 'పంపిన 6 అంకెల కోడ్‌ను నమోదు చేయండి:',
+  otpSubtitle: 'కోడ్ పంపబడింది:',
   enterCompleteOtp: 'దయచేసి పూర్తి 6 అంకెల కోడ్‌ను నమోదు చేయండి.',
   invalidOtp: 'చెల్లని లేదా గడువు ముగిసిన OTP.',
   resendIn: 'మళ్ళీ పంపండి:',
@@ -955,7 +955,7 @@ const bn: TranslationDict = {
   sendOtpError: 'OTP পাঠানো যায়নি। আবার চেষ্টা করুন।',
 
   verification: 'যাচাইকরণ',
-  otpSubtitle: 'পাঠানো ৬ সংখ্যার কোডটি লিখুন:',
+  otpSubtitle: 'কোড পাঠানো হয়েছে:',
   enterCompleteOtp: 'দয়া করে সম্পূর্ণ ৬ সংখ্যার কোড লিখুন।',
   invalidOtp: 'অবৈধ বা মেয়াদোত্তীর্ণ OTP।',
   resendIn: 'আবার পাঠান:',
@@ -1101,7 +1101,7 @@ const gu: TranslationDict = {
   sendOtpError: 'OTP મોકલી શકાયો નથી. ફરી પ્રયાસ કરો.',
 
   verification: 'ચકાસણી',
-  otpSubtitle: 'મોકલેલ ૬ અંકનો કોડ દાખલ કરો:',
+  otpSubtitle: 'કોડ મોકલ્યો:',
   enterCompleteOtp: 'કૃપા કરીને પૂરો ૬ અંકનો કોડ દાખલ કરો.',
   invalidOtp: 'અમાન્ય અથવા સમયસીમા સમાપ્ત OTP.',
   resendIn: 'ફરી મોકલો:',

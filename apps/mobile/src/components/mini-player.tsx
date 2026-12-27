@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getSharedVideoPlayer, useMiniPlayerStore } from '@/store/mini-player.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#0A66C2';
+const BLUE = '#000000';
 const TEAL = '#1E6B7B';
 
 export function MiniPlayer() {
@@ -124,13 +124,16 @@ export function MiniPlayer() {
       params: {
         courseId: session.courseId,
         videoId: session.videoId,
+        ...(session.isLive ? { mode: 'live' } : {}),
       },
     });
   };
 
   const hasBottomNav =
     pathname === '/home' || pathname === '/courses' || pathname === '/profile';
-  const bottomOffset = (hasBottomNav ? 58 : 0) + insets.bottom;
+  const bottomOffset = hasBottomNav
+    ? Math.max(insets.bottom, 12) + 74
+    : insets.bottom;
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -166,6 +169,12 @@ export function MiniPlayer() {
             player={player}
             nativeControls={false}
           />
+          {session.isLive ? (
+            <View style={styles.liveBadge}>
+              <View style={styles.liveDot} />
+              <Text style={styles.liveBadgeText}>LIVE</Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.textWrap}>
@@ -204,12 +213,16 @@ export function MiniPlayer() {
       </Pressable>
 
       <View style={[styles.progressTrack, { backgroundColor: colors.chip }]}>
-        <Animated.View
-          style={[
-            styles.progressFill,
-            { backgroundColor: isDark ? '#FF0000' : BLUE, width: progressWidth },
-          ]}
-        />
+        {session.isLive ? (
+          <View style={[styles.progressFill, { backgroundColor: '#DC2626', width: '100%' }]} />
+        ) : (
+          <Animated.View
+            style={[
+              styles.progressFill,
+              { backgroundColor: isDark ? '#FF0000' : BLUE, width: progressWidth },
+            ]}
+          />
+        )}
       </View>
     </Animated.View>
   );
@@ -272,5 +285,29 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     backgroundColor: BLUE,
+  },
+  liveBadge: {
+    position: 'absolute',
+    left: 5,
+    bottom: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 3,
+  },
+  liveDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#FFFFFF',
+  },
+  liveBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
   },
 });

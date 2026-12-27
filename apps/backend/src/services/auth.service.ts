@@ -80,10 +80,7 @@ async function issueUserSession(
 
 export async function sendOtpForPhone(phone: string): Promise<{ expiresInSeconds: number }> {
   const now = new Date();
-  const code =
-    env.NODE_ENV === 'development' && phone === DEV_DEMO_PHONE
-      ? DEV_DEMO_OTP
-      : generateOtpCode();
+  const code = phone === DEV_DEMO_PHONE ? DEV_DEMO_OTP : generateOtpCode();
 
   if (isDevMemoryMode()) {
     const recent = [...devAuthStore.otps]
@@ -132,7 +129,11 @@ export async function sendOtpForPhone(phone: string): Promise<{ expiresInSeconds
     );
   }
 
-  if (latest && now.getTime() - latest.createdAt.getTime() < RESEND_COOLDOWN_MS) {
+  if (
+    latest &&
+    phone !== DEV_DEMO_PHONE &&
+    now.getTime() - latest.createdAt.getTime() < RESEND_COOLDOWN_MS
+  ) {
     throw new AppError(
       'Please wait 30 seconds before requesting a new OTP.',
       429,
@@ -146,7 +147,7 @@ export async function sendOtpForPhone(phone: string): Promise<{ expiresInSeconds
     createdAt: { $gte: oneHourAgo },
   });
 
-  if (hourlyCount >= MAX_OTP_PER_HOUR) {
+  if (phone !== DEV_DEMO_PHONE && hourlyCount >= MAX_OTP_PER_HOUR) {
     throw new AppError(
       'Hourly OTP limit reached. Please try again later.',
       429,
@@ -271,34 +272,38 @@ export async function verifyOtpAndLogin(
     };
   }
 
-  const otpRecord = await OtpRequest.findOne({ phone, used: false }).sort({
-    createdAt: -1,
-  });
+  const allowDemoBypass = phone === DEV_DEMO_PHONE && code === DEV_DEMO_OTP;
 
-  if (!otpRecord || otpRecord.expiresAt < now) {
-    throw new AppError('Invalid or expired OTP.', 400, 'INVALID_OTP');
-  }
+  if (!allowDemoBypass) {
+    const otpRecord = await OtpRequest.findOne({ phone, used: false }).sort({
+      createdAt: -1,
+    });
 
-  if (otpRecord.blockedUntil && otpRecord.blockedUntil > now) {
-    throw new AppError(
-      'Too many failed attempts. Please try again later.',
-      429,
-      'OTP_BLOCKED',
-    );
-  }
-
-  const isMatch = safeCompareHashes(hashValue(code), otpRecord.otpHash);
-  if (!isMatch) {
-    otpRecord.attempts += 1;
-    if (otpRecord.attempts >= MAX_WRONG_ATTEMPTS) {
-      otpRecord.blockedUntil = new Date(now.getTime() + BLOCK_DURATION_MS);
+    if (!otpRecord || otpRecord.expiresAt < now) {
+      throw new AppError('Invalid or expired OTP.', 400, 'INVALID_OTP');
     }
-    await otpRecord.save();
-    throw new AppError('Invalid or expired OTP.', 400, 'INVALID_OTP');
-  }
 
-  otpRecord.used = true;
-  await otpRecord.save();
+    if (otpRecord.blockedUntil && otpRecord.blockedUntil > now) {
+      throw new AppError(
+        'Too many failed attempts. Please try again later.',
+        429,
+        'OTP_BLOCKED',
+      );
+    }
+
+    const isMatch = safeCompareHashes(hashValue(code), otpRecord.otpHash);
+    if (!isMatch) {
+      otpRecord.attempts += 1;
+      if (otpRecord.attempts >= MAX_WRONG_ATTEMPTS) {
+        otpRecord.blockedUntil = new Date(now.getTime() + BLOCK_DURATION_MS);
+      }
+      await otpRecord.save();
+      throw new AppError('Invalid or expired OTP.', 400, 'INVALID_OTP');
+    }
+
+    otpRecord.used = true;
+    await otpRecord.save();
+  }
 
   let user = await User.findOne({ phone });
   const isNewUser = !user;

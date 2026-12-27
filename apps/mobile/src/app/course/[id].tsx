@@ -19,13 +19,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { EmptyStateIllustration } from '@/components/empty-state-illustration';
 import { type CourseVideo } from '@/data/courses';
 import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#0A66C2';
-const BLUE_LIGHT = '#E8F1FA';
+const BLUE = '#000000';
+const BLUE_LIGHT = '#F3F4F6';
 
 export default function CourseDetailScreen() {
   const router = useRouter();
@@ -35,20 +36,55 @@ export default function CourseDetailScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const courses = useCoursesStore((s) => s.courses);
 
-  const course =
-    courses.find((c) => c.id === params.id) ?? courses[0]!;
+  const course = courses.find((c) => c.id === params.id) ?? courses[0];
 
-  const [activeVideo, setActiveVideo] = useState<CourseVideo>(
-    course.videos[0]!,
+  const [activeVideo, setActiveVideo] = useState<CourseVideo | undefined>(
+    course?.videos[0],
   );
   const [hasStarted, setHasStarted] = useState(false);
   const [activeTab, setActiveTab] = useState<'contents' | 'overview'>(
     'contents',
   );
 
-  const player = useVideoPlayer(activeVideo.videoUrl, (p) => {
+  const player = useVideoPlayer(activeVideo?.videoUrl ?? null, (p) => {
     p.loop = false;
   });
+
+  if (!course) {
+    return (
+      <SafeAreaView
+        style={[styles.safeArea, { backgroundColor: colors.bg }]}
+        edges={['top', 'bottom']}>
+        <View
+          style={[
+            styles.header,
+            { backgroundColor: colors.bg, borderBottomColor: colors.border },
+          ]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            hitSlop={10}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+            onPress={() => router.back()}>
+            <ArrowLeft size={24} strokeWidth={2.2} color={colors.text} />
+          </Pressable>
+          <Text numberOfLines={1} style={[styles.headerTitle, { color: colors.text }]}>
+            {t.coursesTitle}
+          </Text>
+          <View style={styles.headerSpacer} />
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 }}>
+          <EmptyStateIllustration variant="courses" size={184} />
+          <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>
+            {t.noCoursesFound}
+          </Text>
+          <Text style={{ fontSize: 13.5, color: colors.textSecondary, textAlign: 'center' }}>
+            {t.noCoursesSubtitle}
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const playerHeight = Math.round((width * 9) / 16);
 
@@ -104,21 +140,31 @@ export default function CourseDetailScreen() {
         ) : (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Play ${activeVideo.title}`}
+            accessibilityLabel={
+              activeVideo ? `Play ${activeVideo.title}` : course.title
+            }
             style={[styles.posterOverlay, { backgroundColor: course.bannerBg }]}
-            onPress={() =>
-              course.liveSession?.isLive
-                ? handleJoinLive()
-                : handlePlayVideo(activeVideo)
-            }>
+            onPress={() => {
+              if (course.liveSession?.isLive) {
+                handleJoinLive();
+              } else if (activeVideo) {
+                handlePlayVideo(activeVideo);
+              }
+            }}>
             <View style={styles.posterPlayBtn}>
               <Play size={26} color="#FFFFFF" fill="#FFFFFF" />
             </View>
             <Text numberOfLines={1} style={styles.posterTitle}>
-              {course.liveSession?.isLive ? course.liveSession.title : activeVideo.title}
+              {course.liveSession?.isLive
+                ? course.liveSession.title
+                : activeVideo?.title ?? course.title}
             </Text>
             <Text style={styles.posterHint}>
-              {course.liveSession?.isLive ? t.joinLive : t.tapToStartWatching}
+              {course.liveSession?.isLive
+                ? t.joinLive
+                : activeVideo
+                  ? t.tapToStartWatching
+                  : 'Lessons will appear here once published'}
             </Text>
           </Pressable>
         )}
@@ -218,21 +264,21 @@ export default function CourseDetailScreen() {
                 accessibilityLabel={course.liveSession.title}
                 style={({ pressed }) => [
                   styles.liveBannerRow,
-                  { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                  { backgroundColor: colors.accentSoft, borderColor: colors.border },
                   pressed && styles.pressed,
                 ]}
                 onPress={handleJoinLive}>
-                <View style={[styles.liveBadge, { backgroundColor: colors.accent }]}>
+                <View style={[styles.liveBadge, { backgroundColor: '#DC2626' }]}>
                   <View
                     style={[
                       styles.liveDot,
-                      isDark && { backgroundColor: '#0F0F0F' },
+                      { backgroundColor: '#FFFFFF' },
                     ]}
                   />
                   <Text
                     style={[
                       styles.liveBadgeText,
-                      isDark && { color: '#0F0F0F' },
+                      { color: '#FFFFFF' },
                     ]}>
                     {t.liveNow}
                   </Text>
@@ -262,7 +308,7 @@ export default function CourseDetailScreen() {
             </Text>
 
             {course.videos.map((video, index) => {
-              const isActive = hasStarted && video.id === activeVideo.id;
+              const isActive = hasStarted && video.id === activeVideo?.id;
               return (
                 <Pressable
                   key={video.id}
@@ -584,7 +630,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: BLUE,
+    backgroundColor: '#DC2626',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,

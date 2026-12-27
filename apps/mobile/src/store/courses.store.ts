@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { COURSES_DATA, type CourseItem, type CourseVideo } from '@/data/courses';
+import { api } from '@/lib/api';
 
 const ENDED_LIVE_KEY = 'pranavone_ended_live_courses';
 
@@ -12,16 +13,7 @@ export interface LiveStudent {
   handRaised?: boolean;
 }
 
-export const DEMO_LIVE_STUDENTS: LiveStudent[] = [
-  { id: 's1', name: 'Aarav Sharma', city: 'Delhi' },
-  { id: 's2', name: 'Priya Verma', city: 'Lucknow', handRaised: true },
-  { id: 's3', name: 'Rohan Gupta', city: 'Jaipur' },
-  { id: 's4', name: 'Sneha Patel', city: 'Ahmedabad' },
-  { id: 's5', name: 'Vikram Singh', city: 'Patna' },
-  { id: 's6', name: 'Kavya Nair', city: 'Kochi' },
-  { id: 's7', name: 'Arjun Mehta', city: 'Mumbai' },
-  { id: 's8', name: 'Anjali Tiwari', city: 'Bhopal' },
-];
+export const DEMO_LIVE_STUDENTS: LiveStudent[] = [];
 
 export interface LiveChatMessage {
   id: string;
@@ -31,35 +23,10 @@ export interface LiveChatMessage {
   type?: 'chat' | 'doubt' | 'hand';
   isTeacher?: boolean;
   isSelf?: boolean;
+  avatarUrl?: string;
 }
 
-const DEFAULT_CHAT_SEED: LiveChatMessage[] = [
-  {
-    id: 'm1',
-    sender: 'Ananya Ma’am',
-    text: 'Welcome everyone! Today we will solve Limits & Continuity PYQs live.',
-    time: 'Just now',
-    isTeacher: true,
-  },
-  {
-    id: 'm2',
-    sender: 'Aarav',
-    text: 'Good morning ma’am! Audio and video are crystal clear.',
-    time: '1m ago',
-  },
-  {
-    id: 'm3',
-    sender: 'Priya',
-    text: 'Ma’am please explain L’Hôpital’s rule shortcut once more.',
-    time: '1m ago',
-  },
-  {
-    id: 'm4',
-    sender: 'Rohan',
-    text: 'Excited for the Class 11th Crash Course live session!',
-    time: '2m ago',
-  },
-];
+const DEFAULT_CHAT_SEED: LiveChatMessage[] = [];
 
 function convertCourseLiveToRecorded(course: CourseItem): CourseItem {
   if (!course.liveSession) return course;
@@ -89,6 +56,7 @@ interface CoursesState {
   handRaisedByCourse: Record<string, boolean>;
   hydrated: boolean;
   hydrateCourses: () => Promise<void>;
+  syncCoursesFromBackend: () => Promise<void>;
   endLiveClass: (courseId: string) => Promise<CourseVideo | null>;
   sendLiveChatMessage: (
     courseId: string,
@@ -97,8 +65,9 @@ interface CoursesState {
     type?: 'chat' | 'doubt' | 'hand',
     isTeacher?: boolean,
     isSelf?: boolean,
+    avatarUrl?: string,
   ) => void;
-  toggleRaiseHand: (courseId: string, sender: string) => boolean;
+  toggleRaiseHand: (courseId: string, sender: string, avatarUrl?: string) => boolean;
   adjustLiveViewers: (courseId: string, delta: number) => void;
 }
 
@@ -131,6 +100,46 @@ export const useCoursesStore = create<CoursesState>((set, get) => ({
       ),
       hydrated: true,
     });
+    void get().syncCoursesFromBackend();
+  },
+
+  syncCoursesFromBackend: async () => {
+    try {
+      const res = await api.get('/courses', { timeout: 6000 });
+      const remote = res.data?.data as CourseItem[] | undefined;
+      if (!Array.isArray(remote)) return;
+
+      const endedIds = get().endedLiveCourseIds;
+      const merged = remote.map((rc) => {
+        const localMatch = COURSES_DATA.find((lc) => lc.id === rc.id);
+        const videos = (rc.videos?.length ? rc.videos : localMatch?.videos ?? []).map(
+          (rv) => {
+            const lv = localMatch?.videos.find((x) => x.id === rv.id);
+            return {
+              ...rv,
+              videoUrl: rv.videoUrl || lv?.videoUrl || '',
+              pdfAsset: lv?.pdfAsset,
+            };
+          },
+        );
+        const normalized: CourseItem = {
+          ...rc,
+          videos,
+          liveSession: rc.liveSession
+            ? {
+                ...rc.liveSession,
+                videoUrl: rc.liveSession.videoUrl || videos[0]?.videoUrl || '',
+              }
+            : undefined,
+        };
+        return endedIds.includes(normalized.id)
+          ? convertCourseLiveToRecorded(normalized)
+          : normalized;
+      });
+      set({ courses: merged });
+    } catch {
+      // Keep current synced courses when offline
+    }
   },
 
   endLiveClass: async (courseId) => {
@@ -163,6 +172,7 @@ export const useCoursesStore = create<CoursesState>((set, get) => ({
     type = 'chat',
     isTeacher = false,
     isSelf = true,
+    avatarUrl,
   ) => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -175,6 +185,7 @@ export const useCoursesStore = create<CoursesState>((set, get) => ({
       type,
       isTeacher,
       isSelf,
+      avatarUrl,
     };
     set((state) => ({
       chatByCourse: {
@@ -184,7 +195,7 @@ export const useCoursesStore = create<CoursesState>((set, get) => ({
     }));
   },
 
-  toggleRaiseHand: (courseId, sender) => {
+  toggleRaiseHand: (courseId, sender, avatarUrl) => {
     const currentlyRaised = Boolean(get().handRaisedByCourse[courseId]);
     const nextRaised = !currentlyRaised;
     const existing = get().chatByCourse[courseId] ?? DEFAULT_CHAT_SEED;
@@ -197,6 +208,7 @@ export const useCoursesStore = create<CoursesState>((set, get) => ({
       time: 'Just now',
       type: 'hand',
       isSelf: true,
+      avatarUrl,
     };
     set((state) => ({
       handRaisedByCourse: {
@@ -230,4 +242,42 @@ export const useCoursesStore = create<CoursesState>((set, get) => ({
 
 export function getInitialLiveChat(): LiveChatMessage[] {
   return DEFAULT_CHAT_SEED;
+}
+
+export interface SignedLessonMedia {
+  videoUrl: string;
+  pdfUrl: string;
+  pdfResources: Array<{ title: string; fileKey: string; fileUrl: string }>;
+}
+
+/**
+ * Fetches short-lived signed Firebase Storage URLs for a protected lesson.
+ * If the course is free and the student isn't enrolled yet, enrolls automatically first.
+ */
+export async function resolveProtectedLessonMedia(
+  courseId: string,
+  lessonId: string,
+): Promise<SignedLessonMedia | null> {
+  try {
+    const res = await api.get(`/courses/${courseId}/lessons/${lessonId}/media`, {
+      timeout: 8000,
+    });
+    return (res.data?.data as SignedLessonMedia) ?? null;
+  } catch (err: unknown) {
+    const code = (err as { response?: { data?: { error?: { code?: string } } } })
+      ?.response?.data?.error?.code;
+    if (code === 'ENROLLMENT_REQUIRED') {
+      try {
+        await api.post(`/courses/${courseId}/enroll`, {}, { timeout: 6000 });
+        const retry = await api.get(
+          `/courses/${courseId}/lessons/${lessonId}/media`,
+          { timeout: 8000 },
+        );
+        return (retry.data?.data as SignedLessonMedia) ?? null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
 }

@@ -22,9 +22,9 @@ import { api } from '@/lib/api';
 import { type AuthProfile, useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 
-const BLUE = '#0A66C2';
-const BLUE_LIGHT = '#E8F1FA';
-const BLUE_DISABLED = '#A8C9EA';
+const BLUE = '#000000';
+const BLUE_LIGHT = '#F3F4F6';
+const BLUE_DISABLED = '#9CA3AF';
 
 const INDIAN_STATES = [
   'Andhra Pradesh',
@@ -231,18 +231,6 @@ export default function CreateProfileScreen() {
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
-          {/* Header */}
-          <View style={styles.topBar}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              hitSlop={10}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-              onPress={() => router.back()}>
-              <ArrowLeft size={20} color="#1F2937" />
-            </Pressable>
-          </View>
-
           <View style={styles.headerBlock}>
             <Text style={[styles.title, isCompact && styles.titleCompact]}>
               {isEditing ? t.editProfileTitle : t.createProfileTitle}
@@ -340,7 +328,7 @@ export default function CreateProfileScreen() {
                       <Text style={[styles.chipText, active && styles.chipTextActive]}>
                         {field}
                       </Text>
-                      {active ? <Check size={14} color={BLUE} /> : null}
+                      {active ? <Check size={14} color="#FFFFFF" /> : null}
                     </Pressable>
                   );
                 })}
@@ -495,9 +483,8 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -541,26 +528,23 @@ const styles = StyleSheet.create({
     color: BLUE,
   },
   textInput: {
-    height: 48,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#6B7280',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
+    height: 52,
+    borderRadius: 12,
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 16,
     fontSize: 15.5,
     color: '#1F2937',
   },
   inputFocused: {
-    borderWidth: 1.5,
-    borderColor: BLUE,
+    backgroundColor: '#E5E7EB',
   },
   selectInput: {
-    minHeight: 48,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#6B7280',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
+    minHeight: 52,
+    borderRadius: 12,
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -587,13 +571,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    borderWidth: 1.2,
-    borderColor: '#D1D5DB',
-    backgroundColor: '#FFFFFF',
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
   },
   chipActive: {
-    borderColor: BLUE,
-    backgroundColor: BLUE_LIGHT,
+    backgroundColor: BLUE,
   },
   chipText: {
     fontSize: 13.5,
@@ -601,7 +583,7 @@ const styles = StyleSheet.create({
     color: '#374151',
   },
   chipTextActive: {
-    color: BLUE,
+    color: '#FFFFFF',
     fontWeight: '600',
   },
   errorText: {
@@ -655,11 +637,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     height: 46,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#6B7280',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
+    paddingHorizontal: 14,
     marginBottom: 12,
   },
   searchInput: {

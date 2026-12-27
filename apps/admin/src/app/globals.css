@@ -1,26 +1,53 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --app-bg: #f3f6f8;
+  --app-surface: #ffffff;
+  --app-surface-alt: #f3f4f6;
+  --app-border: #e5e7eb;
+  --app-text: #111827;
+  --app-text-secondary: #4b5563;
+  --app-text-muted: #6b7280;
+  --app-blue: #0a66c2;
+  --app-blue-soft: #e8f1fa;
+  --app-green: #057642;
+  --app-red: #dc2626;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+.dark {
+  --app-bg: #0f0f0f;
+  --app-surface: #181818;
+  --app-surface-alt: #272727;
+  --app-border: #272727;
+  --app-text: #f1f1f1;
+  --app-text-secondary: #aaaaaa;
+  --app-text-muted: #888888;
+  --app-blue: #3ea6ff;
+  --app-blue-soft: #1d2a38;
+  --app-green: #22c55e;
+  --app-red: #ef4444;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Exact diagonal rupee strikethrough matching mobile course card */
+.diagonal-strike {
+  position: relative;
+  display: inline-block;
+}
+.diagonal-strike::after {
+  content: "";
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 50%;
+  height: 1.6px;
+  background-color: currentColor;
+  transform: rotate(-16deg);
 }

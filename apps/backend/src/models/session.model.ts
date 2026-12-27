@@ -6,6 +6,7 @@ export interface ISession extends Document {
   deviceId: string;
   deviceName?: string;
   platform?: string;
+  appVersion?: string;
   ip?: string;
   expiresAt: Date;
   revoked: boolean;
@@ -26,6 +27,7 @@ const sessionSchema = new Schema<ISession>(
     deviceId: { type: String, required: true, trim: true, maxlength: 120 },
     deviceName: { type: String, trim: true, maxlength: 120 },
     platform: { type: String, trim: true, maxlength: 40 },
+    appVersion: { type: String, trim: true, maxlength: 32 },
     ip: { type: String, trim: true, maxlength: 64 },
     expiresAt: { type: Date, required: true },
     revoked: { type: Boolean, default: false },

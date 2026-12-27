@@ -31,14 +31,14 @@ const LIGHT_COLORS: AppColors = {
   text: '#111827',
   textSecondary: '#4B5563',
   textMuted: '#6B7280',
-  accent: '#0A66C2',
-  accentSoft: '#E8F1FA',
+  accent: '#000000',
+  accentSoft: '#F3F4F6',
   tabBar: '#FFFFFF',
   inputBg: '#F3F4F6',
   danger: '#DC2626',
 };
 
-// YouTube Dark Mode palette (#0F0F0F base, #212121 elevated, #272727 chips/borders, #F1F1F1 text, #3EA6FF accent)
+// YouTube Dark Mode palette (#0F0F0F base, #212121 elevated, #272727 chips/borders, #F1F1F1 text, #FFFFFF accent)
 const YOUTUBE_DARK_COLORS: AppColors = {
   bg: '#0F0F0F',
   surface: '#181818',
@@ -49,8 +49,8 @@ const YOUTUBE_DARK_COLORS: AppColors = {
   text: '#F1F1F1',
   textSecondary: '#AAAAAA',
   textMuted: '#888888',
-  accent: '#3EA6FF',
-  accentSoft: '#1D2A38',
+  accent: '#FFFFFF',
+  accentSoft: '#272727',
   tabBar: '#0F0F0F',
   inputBg: '#272727',
   danger: '#F87171',

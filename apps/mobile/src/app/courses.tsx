@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import {
   BookOpen,
@@ -9,7 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Keyboard,
@@ -20,39 +21,50 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { EmptyStateIllustration } from '@/components/empty-state-illustration';
+import { FloatingBottomNav } from '@/components/floating-bottom-nav';
 import { type CourseItem } from '@/data/courses';
 import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#0A66C2';
-const BLUE_LIGHT = '#E8F1FA';
-const GREEN = '#057642';
+const BLUE = '#000000';
+const BLUE_LIGHT = '#F3F4F6';
+const GREEN = '#000000';
 
 const CATEGORIES = ['All', 'Physics', 'Mathematics', 'Chemistry', 'Biology'];
 
 function CourseBanner({ course }: { course: CourseItem }) {
   return (
     <View style={[styles.banner, { backgroundColor: course.bannerBg }]}>
-      <Svg
-        width="100%"
-        height="100%"
-        viewBox="0 0 320 180"
-        preserveAspectRatio="xMidYMid slice"
-        style={StyleSheet.absoluteFill}>
-        <Rect width="320" height="180" fill={course.bannerBg} />
-        <Circle cx="265" cy="40" r="64" fill={course.bannerAccent} fillOpacity={0.12} />
-        <Circle cx="52" cy="150" r="52" fill={course.bannerAccent} fillOpacity={0.1} />
-        <Path
-          d="M210 180C210 142 235 122 260 122C285 122 310 142 310 180Z"
-          fill={course.bannerAccent}
-          fillOpacity={0.18}
+      {course.thumbnailUrl ? (
+        <Image
+          source={{ uri: course.thumbnailUrl }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
         />
-      </Svg>
+      ) : (
+        <Svg
+          width="100%"
+          height="100%"
+          viewBox="0 0 320 180"
+          preserveAspectRatio="xMidYMid slice"
+          style={StyleSheet.absoluteFill}>
+          <Rect width="320" height="180" fill={course.bannerBg} />
+          <Circle cx="265" cy="40" r="64" fill={course.bannerAccent} fillOpacity={0.12} />
+          <Circle cx="52" cy="150" r="52" fill={course.bannerAccent} fillOpacity={0.1} />
+          <Path
+            d="M210 180C210 142 235 122 260 122C285 122 310 142 310 180Z"
+            fill={course.bannerAccent}
+            fillOpacity={0.18}
+          />
+        </Svg>
+      )}
 
-      <View style={styles.bannerContent}>
+      {!course.thumbnailUrl ? (
+        <View style={styles.bannerContent}>
         <View style={styles.bannerTopTag}>
           <Sparkles size={12} color={course.bannerAccent} />
           <Text style={[styles.bannerTopText, { color: course.bannerAccent }]}>
@@ -70,6 +82,7 @@ function CourseBanner({ course }: { course: CourseItem }) {
           {course.instructor} · {course.videos.length}
         </Text>
       </View>
+      ) : null}
 
       <View style={styles.durationBadge}>
         <Text style={styles.durationBadgeText}>{course.duration}</Text>
@@ -87,11 +100,17 @@ function CourseBanner({ course }: { course: CourseItem }) {
 
 export default function CoursesScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const { isDark, colors } = useAppTheme();
   const courses = useCoursesStore((s) => s.courses);
+  const syncCoursesFromBackend = useCoursesStore((s) => s.syncCoursesFromBackend);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+
+  useEffect(() => {
+    void syncCoursesFromBackend();
+  }, [syncCoursesFromBackend]);
 
   const categoryLabels: Record<string, string> = {
     All: t.catAll,
@@ -132,7 +151,7 @@ export default function CoursesScreen() {
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.bg }]}
-      edges={['top', 'bottom']}
+      edges={['top']}
       onTouchStart={() => Keyboard.dismiss()}>
       {/* Header + Pill Search */}
       <View
@@ -209,7 +228,7 @@ export default function CoursesScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={[
           styles.listContent,
-          { backgroundColor: colors.bg },
+          { backgroundColor: colors.bg, paddingBottom: 100 },
         ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -228,32 +247,32 @@ export default function CoursesScreen() {
                       styles.liveTopCard,
                       {
                         backgroundColor: colors.accentSoft,
-                        borderColor: colors.accent,
+                        borderColor: colors.border,
                       },
                       pressed && styles.pressed,
                     ]}
                     onPress={() => joinLiveCourse(liveCourse.id)}>
                     <View style={styles.liveTopLeft}>
                       <View
-                        style={[
-                          styles.liveChip,
-                          {
-                            marginLeft: 0,
-                            alignSelf: 'flex-start',
-                            backgroundColor: colors.accent,
-                            borderColor: colors.accent,
-                          },
-                        ]}>
+                      style={[
+                        styles.liveChip,
+                        {
+                          marginLeft: 0,
+                          alignSelf: 'flex-start',
+                          backgroundColor: '#DC2626',
+                          borderColor: '#DC2626',
+                        },
+                      ]}>
                         <View
                           style={[
                             styles.liveChipDot,
-                            { backgroundColor: isDark ? '#0F0F0F' : '#FFFFFF' },
+                            { backgroundColor: '#FFFFFF' },
                           ]}
                         />
                         <Text
                           style={[
                             styles.liveChipText,
-                            { color: isDark ? '#0F0F0F' : '#FFFFFF' },
+                            { color: '#FFFFFF' },
                           ]}>
                           {t.liveNow} · {liveCourse.liveSession?.viewerCount} {t.watching}
                         </Text>
@@ -348,10 +367,13 @@ export default function CoursesScreen() {
                   <View
                     style={[
                       styles.liveChip,
-                      { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                      {
+                        backgroundColor: isDark ? '#3B1212' : '#FEE2E2',
+                        borderColor: colors.border,
+                      },
                     ]}>
-                    <View style={[styles.liveChipDot, { backgroundColor: colors.accent }]} />
-                    <Text style={[styles.liveChipText, { color: colors.accent }]}>
+                    <View style={[styles.liveChipDot, { backgroundColor: '#DC2626' }]} />
+                    <Text style={[styles.liveChipText, { color: '#DC2626' }]}>
                       {t.liveNow}
                     </Text>
                   </View>
@@ -359,7 +381,7 @@ export default function CoursesScreen() {
               </View>
 
               <View style={[styles.footerRow, { borderTopColor: colors.divider }]}>
-                {index === 0 ? (
+                {item.isFree ? (
                   <View style={styles.priceGroup}>
                     <Text style={[styles.priceCut, { color: colors.textMuted }]}>
                       {item.price}
@@ -399,24 +421,24 @@ export default function CoursesScreen() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Watch ${item.title}`}
-                      android_ripple={{ color: 'rgba(62,166,255,0.16)' }}
+                      android_ripple={{ color: 'rgba(10,102,194,0.12)' }}
                       style={({ pressed }) => [
                         styles.exploreBtn,
                         {
-                          backgroundColor: colors.accentSoft,
-                          borderColor: colors.border,
+                          backgroundColor: 'transparent',
+                          borderColor: isDark ? '#3EA6FF' : '#0A66C2',
+                          borderWidth: 1.5,
                         },
                         pressed && styles.pressed,
                       ]}
-                      onPress={() =>
-              item.liveSession?.isLive
-                ? joinLiveCourse(item.id)
-                : openCourse(item.id)
-            }>
-                      <Text style={[styles.exploreBtnText, { color: colors.accent }]}>
+                      onPress={() => openCourse(item.id)}>
+                      <Text
+                        style={[
+                          styles.exploreBtnText,
+                          { color: isDark ? '#3EA6FF' : '#0A66C2' },
+                        ]}>
                         {t.watchVideos}
                       </Text>
-                      <ChevronRight size={16} color={colors.accent} />
                     </Pressable>
                   )}
                 </View>
@@ -426,7 +448,7 @@ export default function CoursesScreen() {
         )}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <BookOpen size={28} color={colors.accent} />
+            <EmptyStateIllustration variant="courses" size={184} />
             <Text style={[styles.emptyTitle, { color: colors.text }]}>
               {t.noCoursesFound}
             </Text>
@@ -437,58 +459,15 @@ export default function CoursesScreen() {
         }
       />
 
-      {/* Bottom Tab Bar */}
-      <View
-        style={[
-          styles.bottomNav,
-          { backgroundColor: colors.tabBar, borderTopColor: colors.border },
-        ]}>
-        {[
-          { key: 'Home', label: t.navHome, icon: Home },
-          { key: 'Course', label: t.navCourse, icon: BookOpen },
-          { key: 'Daily', label: t.navDaily, icon: PlaySquare, badge: t.newBadge },
-          { key: 'My Batch', label: t.navMyBatch, icon: Bookmark },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = tab.key === 'Course';
-          return (
-            <Pressable
-              key={tab.key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={tab.label}
-              style={styles.navItem}
-              onPress={() => {
-                if (tab.key === 'Home') {
-                  router.replace('/home');
-                }
-              }}>
-              <View style={styles.navIconWrap}>
-                <Icon
-                  size={21}
-                  color={active ? (isDark ? '#F1F1F1' : BLUE) : colors.textMuted}
-                  strokeWidth={active ? 2.3 : 1.8}
-                />
-                {tab.badge ? (
-                  <View style={[styles.navBadge, { backgroundColor: colors.accent }]}>
-                    <Text style={[styles.navBadgeText, isDark && { color: '#0F0F0F' }]}>
-                      {tab.badge}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={[
-                  styles.navLabel,
-                  { color: colors.textMuted },
-                  active && { color: isDark ? '#F1F1F1' : BLUE, fontWeight: '700' },
-                ]}>
-                {tab.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {/* Floating WhatsApp-style Bottom Nav */}
+      <FloatingBottomNav
+        activeTab="Course"
+        onSelectTab={(tab) => {
+          if (tab === 'Home') {
+            router.replace('/home');
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -737,18 +716,18 @@ const styles = StyleSheet.create({
   },
   bottomNav: {
     flexDirection: 'row',
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#E5E7EB',
     backgroundColor: '#FFFFFF',
-    paddingTop: 6,
-    paddingBottom: 4,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   navItem: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 50,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 2,
   },
   navIconWrap: {
     position: 'relative',
@@ -790,19 +769,19 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: BLUE,
-    backgroundColor: BLUE_LIGHT,
+    borderColor: '#DC2626',
+    backgroundColor: '#FEE2E2',
   },
   liveChipDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: BLUE,
+    backgroundColor: '#DC2626',
   },
   liveChipText: {
     fontSize: 11,
     fontWeight: '700',
-    color: BLUE,
+    color: '#DC2626',
   },
   liveJoinBtn: {
     flexDirection: 'row',
@@ -828,7 +807,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: BLUE,
+    backgroundColor: '#DC2626',
   },
   bannerLiveDot: {
     width: 6,

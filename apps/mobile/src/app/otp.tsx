@@ -1,12 +1,14 @@
 import axios from 'axios';
 import * as Device from 'expo-device';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, HelpCircle, SquarePen } from 'lucide-react-native';
+import { HelpCircle, SquarePen } from 'lucide-react-native';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
+  Animated,
+  Easing,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -19,11 +21,17 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { api } from '@/lib/api';
+import {
+  hasPendingFirebaseConfirmation,
+  isDemoPhoneNumber,
+  sendFirebasePhoneOtp,
+  verifyFirebasePhoneOtp,
+} from '@/lib/firebase-auth';
 import { type AuthProfile, type AuthUser, useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 
-const BLUE = '#0A66C2';
-const BLUE_DISABLED = '#A8C9EA';
+const BLUE = '#000000';
+const BLUE_DISABLED = '#9CA3AF';
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
 
@@ -34,7 +42,7 @@ function ExperimentIllustration({ width }: { width: number }) {
       {/* Soft Welcome-blue backdrop */}
       <Path
         d="M28 0H250V132C210 152 125 154 68 134C26 119 10 66 28 0Z"
-        fill="#E8F1FA"
+        fill="#F3F4F6"
       />
       {/* Table */}
       <Rect x="44" y="106" width="184" height="8" rx="2" fill="#FFFFFF" stroke="#1F293B" strokeWidth="1.8" />
@@ -58,12 +66,12 @@ function ExperimentIllustration({ width }: { width: number }) {
       <Path d="M72 37C72 31 92 31 92 37H72Z" fill="#FFFFFF" stroke="#1F293B" strokeWidth="1.2" />
       <Path d="M68 54C68 49 74 47 82 47C90 47 96 50 96 56V96H68V54Z" fill="#F59E0B" stroke="#1F293B" strokeWidth="1.5" />
       <Rect x="78" y="64" width="22" height="26" rx="2" transform="rotate(-12 78 64)" fill="#FFFFFF" stroke="#1F293B" strokeWidth="1.4" />
-      <Path d="M72 96V144H84V96M84 96V144H95V96" fill="#0A66C2" stroke="#1F293B" strokeWidth="1.4" />
+      <Path d="M72 96V144H84V96M84 96V144H95V96" fill="#000000" stroke="#1F293B" strokeWidth="1.4" />
       {/* Right Student */}
       <Circle cx="204" cy="42" r="10" fill="#F2CFA0" stroke="#1F293B" strokeWidth="1.2" />
       <Path d="M195 38C197 30 212 31 214 40C208 38 202 38 195 38Z" fill="#1F293B" />
       <Path d="M190 54C190 49 196 47 205 47C214 47 220 51 220 58V96H190V54Z" fill="#F59E0B" stroke="#1F293B" strokeWidth="1.5" />
-      <Path d="M194 96V144H205V96M205 96V144H217V96" fill="#0A66C2" stroke="#1F293B" strokeWidth="1.4" />
+      <Path d="M194 96V144H205V96M205 96V144H217V96" fill="#000000" stroke="#1F293B" strokeWidth="1.4" />
     </Svg>
   );
 }
@@ -71,10 +79,10 @@ function ExperimentIllustration({ width }: { width: number }) {
 export default function OtpScreen() {
   const router = useRouter();
   const { t } = useTranslation();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ identifier?: string; phone?: string }>();
-  const identifier = params.identifier || '+91 9876543210';
+  const identifier = params.identifier || '';
   const phone = params.phone || identifier.replace(/\s+/g, '');
 
   const setSession = useAuthStore((s) => s.setSession);
@@ -86,6 +94,46 @@ export default function OtpScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const inputRefs = useRef<Array<ComponentRef<typeof TextInput> | null>>([]);
+  const verifyingRef = useRef(false);
+  const enterAnim = useRef(new Animated.Value(0)).current;
+  const exitAnim = useRef(new Animated.Value(1)).current;
+  const shakeAnim = useRef(new Animated.Value(0)).current;
+  const boxScaleAnims = useRef(
+    Array.from({ length: OTP_LENGTH }, () => new Animated.Value(1)),
+  ).current;
+
+  useEffect(() => {
+    Animated.timing(enterAnim, {
+      toValue: 1,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [enterAnim]);
+
+  const pulseBox = (idx: number) => {
+    const anim = boxScaleAnims[idx];
+    if (!anim) return;
+    anim.setValue(0.92);
+    Animated.spring(anim, {
+      toValue: 1,
+      useNativeDriver: true,
+      damping: 14,
+      stiffness: 320,
+      mass: 0.6,
+    }).start();
+  };
+
+  const triggerShake = () => {
+    shakeAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(shakeAnim, { toValue: -8, duration: 50, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 8, duration: 50, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: -6, duration: 50, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 6, duration: 50, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: true }),
+    ]).start();
+  };
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -105,20 +153,32 @@ export default function OtpScreen() {
         const char = cleaned[i];
         if (char !== undefined) {
           next[index + i] = char;
+          pulseBox(index + i);
         }
       }
       setDigits(next);
       const nextFocusIndex = Math.min(index + cleaned.length, OTP_LENGTH - 1);
       inputRefs.current[nextFocusIndex]?.focus();
+      const joined = next.join('');
+      if (joined.length === OTP_LENGTH && next.every(Boolean)) {
+        void verifyOtpCode(joined);
+      }
       return;
     }
 
     const next = [...digits];
     next[index] = cleaned;
     setDigits(next);
+    if (cleaned) {
+      pulseBox(index);
+    }
 
     if (cleaned && index < OTP_LENGTH - 1) {
       inputRefs.current[index + 1]?.focus();
+    }
+    const joined = next.join('');
+    if (cleaned && joined.length === OTP_LENGTH && next.every(Boolean)) {
+      void verifyOtpCode(joined);
     }
   };
 
@@ -132,29 +192,41 @@ export default function OtpScreen() {
   const isComplete = otpCode.length === OTP_LENGTH;
   const formattedTimer = `00:${String(secondsLeft).padStart(2, '0')}s`;
 
-  const handleVerify = async () => {
-    if (!isComplete || loading) {
-      if (!isComplete) setError(t.enterCompleteOtp);
+  const verifyOtpCode = async (targetCode: string) => {
+    if (targetCode.length !== OTP_LENGTH) {
+      setError(t.enterCompleteOtp);
       return;
     }
+    if (verifyingRef.current || loading) return;
 
+    verifyingRef.current = true;
+    Keyboard.dismiss();
     setError('');
     setLoading(true);
     try {
       const deviceId = await getOrCreateDeviceId();
-      const res = await api.post('/auth/verify-otp', {
-        phone,
-        code: otpCode,
-        deviceId,
-        deviceName: Device.modelName ?? Platform.OS,
-      });
-
-      const data = res.data.data as {
+      let data: {
         accessToken: string;
         refreshToken: string;
         profileCompleted: boolean;
         user: AuthUser;
       };
+
+      if (
+        !isDemoPhoneNumber(phone) &&
+        Platform.OS !== 'web' &&
+        hasPendingFirebaseConfirmation(phone)
+      ) {
+        data = await verifyFirebasePhoneOtp(targetCode, deviceId);
+      } else {
+        const res = await api.post('/auth/verify-otp', {
+          phone,
+          code: targetCode,
+          deviceId,
+          deviceName: Device.modelName ?? Platform.OS,
+        });
+        data = res.data.data as typeof data;
+      }
 
       await setSession({
         accessToken: data.accessToken,
@@ -173,37 +245,61 @@ export default function OtpScreen() {
             .getState()
             .setProfile(meData.profile, meData.user.name ?? meData.profile.name);
         }
-        router.replace({
-          pathname: '/home',
-          params: {
-            name: meData.user.name ?? meData.profile?.name ?? 'Student',
-            state: meData.profile?.state ?? '',
-            educationLevel: meData.profile?.educationLevel ?? '',
-            interests: meData.profile?.subjects?.join(', ') ?? '',
-          },
+        Animated.timing(exitAnim, {
+          toValue: 0,
+          duration: 180,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }).start(() => {
+          router.replace({
+            pathname: '/home',
+            params: {
+              name: meData.user.name ?? meData.profile?.name ?? 'Student',
+              state: meData.profile?.state ?? '',
+              educationLevel: meData.profile?.educationLevel ?? '',
+              interests: meData.profile?.subjects?.join(', ') ?? '',
+            },
+          });
         });
       } else {
-        router.replace({
-          pathname: '/create-profile',
-          params: { identifier },
+        Animated.timing(exitAnim, {
+          toValue: 0,
+          duration: 180,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }).start(() => {
+          router.replace({
+            pathname: '/create-profile',
+            params: { identifier },
+          });
         });
       }
     } catch (err) {
       const msg = axios.isAxiosError(err)
         ? ((err.response?.data as { message?: string } | undefined)?.message ??
           t.invalidOtp)
-        : t.invalidOtp;
+        : err instanceof Error
+          ? err.message
+          : t.invalidOtp;
       setError(msg);
+      triggerShake();
     } finally {
       setLoading(false);
+      verifyingRef.current = false;
     }
   };
+
+  const handleVerify = () => void verifyOtpCode(otpCode);
 
   const handleResend = async () => {
     if (secondsLeft > 0 || loading) return;
     setError('');
     try {
-      await api.post('/auth/send-otp', { phone });
+      if (isDemoPhoneNumber(phone) || Platform.OS === 'web') {
+        await api.post('/auth/send-otp', { phone });
+      } else {
+        await sendFirebasePhoneOtp(phone);
+      }
       setDigits(Array(OTP_LENGTH).fill(''));
       setSecondsLeft(RESEND_SECONDS);
       inputRefs.current[0]?.focus();
@@ -211,61 +307,68 @@ export default function OtpScreen() {
       const msg = axios.isAxiosError(err)
         ? ((err.response?.data as { message?: string } | undefined)?.message ??
           'Please wait before resending OTP.')
-        : 'Please wait before resending OTP.';
+        : err instanceof Error
+          ? err.message
+          : 'Please wait before resending OTP.';
       setError(msg);
     }
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          {/* Top Section: Back + Illustration + Help */}
+    <SafeAreaView
+      style={styles.safeArea}
+      edges={['bottom']}
+      onTouchStart={() => Keyboard.dismiss()}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { minHeight: Math.max(540, height - insets.bottom) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+          {/* Top Section: Help (Left) + Illustration (Right) */}
           <View style={styles.topSection}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Go back"
+              accessibilityLabel="Help"
               hitSlop={10}
               style={({ pressed }) => [
-                styles.backButton,
-                { marginTop: insets.top + 10 },
+                styles.helpButton,
+                { top: insets.top + 14 },
                 pressed && styles.pressed,
               ]}
-              onPress={() => router.back()}>
-              <ArrowLeft size={20} color="#1F2937" />
+              onPress={() =>
+                Alert.alert(
+                  'OTP Help',
+                  'Enter the 6-digit verification code sent to your mobile number.',
+                )
+              }>
+              <HelpCircle size={15} color={BLUE} />
+              <Text style={styles.helpText}>Help</Text>
             </Pressable>
 
             <View style={[styles.illustrationWrap, { paddingTop: insets.top }]}>
               <View style={[styles.illustrationTopFill, { height: insets.top }]} />
               <ExperimentIllustration width={width} />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Help"
-                hitSlop={10}
-                style={({ pressed }) => [
-                  styles.helpButton,
-                  { top: insets.top + 10 },
-                  pressed && styles.pressed,
-                ]}
-                onPress={() =>
-                  Alert.alert(
-                    'OTP Help',
-                    'Enter the 4-digit verification code sent to your mobile number.',
-                  )
-                }>
-                <HelpCircle size={15} color={BLUE} />
-                <Text style={styles.helpText}>Help</Text>
-              </Pressable>
             </View>
           </View>
 
           {/* Center OTP Content */}
-          <View style={styles.body}>
+          <Animated.View
+            style={[
+              styles.body,
+              {
+                opacity: Animated.multiply(enterAnim, exitAnim),
+                transform: [
+                  {
+                    translateY: enterAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [14, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}>
             <Text style={styles.title}>
               <Text style={styles.titleAccent}>OTP </Text>
               <Text style={styles.titleVerification}>{t.verification}</Text>
@@ -285,37 +388,43 @@ export default function OtpScreen() {
               </Pressable>
             </View>
 
-            {/* 4-digit OTP Boxes */}
-            <View style={styles.otpRow}>
+            {/* 6-digit OTP Boxes */}
+            <Animated.View
+              style={[styles.otpRow, { transform: [{ translateX: shakeAnim }] }]}
+              onTouchStart={(e) => e.stopPropagation()}>
               {digits.map((digit, index) => (
-                <TextInput
+                <Animated.View
                   key={index}
-                  ref={(ref) => {
-                    inputRefs.current[index] = ref;
-                  }}
-                  style={[
-                    styles.otpBox,
-                    focusedIndex === index && styles.otpBoxFocused,
-                    error ? styles.otpBoxError : null,
-                  ]}
-                  value={digit}
-                  onFocus={() => setFocusedIndex(index)}
-                  onChangeText={(text) => handleChangeDigit(text, index)}
-                  onKeyPress={({ nativeEvent }) =>
-                    handleKeyPress(nativeEvent.key, index)
-                  }
-                  keyboardType="number-pad"
-                  returnKeyType="done"
-                  onSubmitEditing={handleVerify}
-                  maxLength={OTP_LENGTH}
-                  autoComplete="sms-otp"
-                  textContentType="oneTimeCode"
-                  accessibilityLabel={`OTP digit ${index + 1} of ${OTP_LENGTH}`}
-                  selectionColor={BLUE}
-                  selectTextOnFocus
-                />
+                  style={{ transform: [{ scale: boxScaleAnims[index] ?? 1 }] }}>
+                  <TextInput
+                    ref={(ref) => {
+                      inputRefs.current[index] = ref;
+                    }}
+                    style={[
+                      styles.otpBox,
+                      focusedIndex === index && styles.otpBoxFocused,
+                      digit ? styles.otpBoxFilled : null,
+                      error ? styles.otpBoxError : null,
+                    ]}
+                    value={digit}
+                    onFocus={() => setFocusedIndex(index)}
+                    onChangeText={(text) => handleChangeDigit(text, index)}
+                    onKeyPress={({ nativeEvent }) =>
+                      handleKeyPress(nativeEvent.key, index)
+                    }
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    onSubmitEditing={handleVerify}
+                    maxLength={OTP_LENGTH}
+                    autoComplete="sms-otp"
+                    textContentType="oneTimeCode"
+                    accessibilityLabel={`OTP digit ${index + 1} of ${OTP_LENGTH}`}
+                    selectionColor={BLUE}
+                    selectTextOnFocus
+                  />
+                </Animated.View>
               ))}
-            </View>
+            </Animated.View>
 
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
@@ -333,7 +442,7 @@ export default function OtpScreen() {
                 </Pressable>
               )}
             </View>
-          </View>
+          </Animated.View>
 
           {/* Bottom Pill Button */}
           <View style={styles.footer}>
@@ -356,7 +465,6 @@ export default function OtpScreen() {
             </Pressable>
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -375,21 +483,9 @@ const styles = StyleSheet.create({
   },
   topSection: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     alignItems: 'flex-start',
-    paddingLeft: 20,
-  },
-  backButton: {
-    marginTop: 10,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
+    position: 'relative',
   },
   illustrationWrap: {
     position: 'relative',
@@ -400,12 +496,13 @@ const styles = StyleSheet.create({
     top: 0,
     right: 0,
     width: '89%',
-    backgroundColor: '#E8F1FA',
+    backgroundColor: '#F3F4F6',
   },
   helpButton: {
     position: 'absolute',
     top: 10,
-    right: 16,
+    left: 20,
+    zIndex: 2,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -469,20 +566,22 @@ const styles = StyleSheet.create({
   otpBox: {
     width: 46,
     height: 52,
-    borderRadius: 10,
-    borderWidth: 1.2,
-    borderColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 0,
+    backgroundColor: '#F3F4F6',
     textAlign: 'center',
     fontSize: 20,
     fontWeight: '700',
     color: '#1F2937',
   },
   otpBoxFocused: {
-    borderColor: BLUE,
+    backgroundColor: '#E5E7EB',
+  },
+  otpBoxFilled: {
+    backgroundColor: '#EFEFEF',
   },
   otpBoxError: {
-    borderColor: '#EF4444',
+    backgroundColor: '#FEE2E2',
   },
   errorText: {
     fontSize: 12.5,

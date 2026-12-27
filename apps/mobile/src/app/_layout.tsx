@@ -33,7 +33,7 @@ const YouTubeDarkTheme = {
     card: '#181818',
     text: '#F1F1F1',
     border: '#272727',
-    primary: '#3EA6FF',
+    primary: '#FFFFFF',
   },
 };
 
@@ -59,6 +59,7 @@ export default function RootLayout() {
             headerShown: false,
             contentStyle: { backgroundColor: colors.bg },
             animation: 'slide_from_right',
+            animationDuration: 280,
           }}>
           <Stack.Screen name="index" />
           <Stack.Screen name="home" />

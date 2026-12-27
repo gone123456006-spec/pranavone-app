@@ -38,6 +38,7 @@ export interface MiniPlayerSession {
   currentTime: number;
   duration: number;
   isPlaying: boolean;
+  isLive?: boolean;
 }
 
 interface MiniPlayerState {

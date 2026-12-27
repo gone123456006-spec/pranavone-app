@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import * as SplashScreen from 'expo-splash-screen';
 import { useState } from 'react';
-import { Dimensions, StyleSheet, View } from 'react-native';
+import { Dimensions, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, Keyframe } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -33,7 +33,21 @@ export function AnimatedSplashOverlay() {
     },
   });
 
-  const image = <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />;
+  const image = (
+    <>
+      <View style={styles.centerLogoWrap}>
+        <Image
+          style={styles.splashLogo}
+          source={require('@/assets/images/splash-icon.png')}
+          contentFit="contain"
+        />
+      </View>
+      <View style={styles.bottomBrand}>
+        <Text style={styles.fromText}>from</Text>
+        <Text style={styles.brandText}>Pranavone</Text>
+      </View>
+    </>
+  );
 
   return animate ? (
     <Animated.View
@@ -104,7 +118,11 @@ export function AnimatedIcon() {
 
       <Animated.View entering={keyframe.duration(DURATION)} style={styles.background} />
       <Animated.View style={styles.imageContainer} entering={logoKeyframe.duration(DURATION)}>
-        <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />
+        <Image
+          style={styles.image}
+          source={require('@/assets/images/splash-icon.png')}
+          contentFit="contain"
+        />
       </Animated.View>
     </View>
   );
@@ -140,9 +158,34 @@ const styles = StyleSheet.create({
   },
   splashOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#16A34A',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,
+  },
+  centerLogoWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashLogo: {
+    width: 120,
+    height: 120,
+  },
+  bottomBrand: {
+    paddingBottom: 42,
+    alignItems: 'center',
+    gap: 2,
+  },
+  fromText: {
+    fontSize: 13,
+    color: '#6B7280',
+    fontWeight: '500',
+  },
+  brandText: {
+    fontSize: 16,
+    color: '#000000',
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
 });

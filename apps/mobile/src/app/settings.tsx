@@ -35,8 +35,8 @@ import { useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#0A66C2';
-const BLUE_LIGHT = '#E8F1FA';
+const BLUE = '#000000';
+const BLUE_LIGHT = '#F3F4F6';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -175,7 +175,7 @@ export default function SettingsScreen() {
             <Switch
               value={isDark}
               onValueChange={(val) => void setDarkMode(val)}
-              trackColor={{ false: '#D1D5DB', true: '#3EA6FF' }}
+              trackColor={{ false: '#D1D5DB', true: isDark ? '#525252' : '#000000' }}
               thumbColor={isDark ? '#FFFFFF' : '#F3F4F6'}
             />
           </View>
@@ -206,7 +206,7 @@ export default function SettingsScreen() {
             <Switch
               value={notificationsEnabled}
               onValueChange={setNotificationsEnabled}
-              trackColor={{ false: '#D1D5DB', true: isDark ? '#3EA6FF' : '#93C5FD' }}
+              trackColor={{ false: '#D1D5DB', true: isDark ? '#525252' : '#000000' }}
               thumbColor={notificationsEnabled ? colors.accent : '#F3F4F6'}
             />
           </View>

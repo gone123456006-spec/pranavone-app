@@ -21,7 +21,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FloatingBottomNav } from '@/components/floating-bottom-nav';
 import { useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
@@ -30,8 +31,10 @@ const BLUE = '#0A66C2';
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const { isDark, colors } = useAppTheme();
+  const profileAccent = isDark ? '#3EA6FF' : BLUE;
   const user = useAuthStore((s) => s.user);
   const storeProfile = useAuthStore((s) => s.profile);
   const avatarKey = user?.id
@@ -153,7 +156,7 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.bg }]}
-      edges={['top', 'bottom']}>
+      edges={['top']}>
       <ScrollView
         style={[styles.scroll, { backgroundColor: colors.surfaceAlt }]}
         contentContainerStyle={styles.scrollContent}
@@ -208,7 +211,7 @@ export default function ProfileScreen() {
             <View
               style={[
                 styles.cameraBadge,
-                { backgroundColor: colors.accent, borderColor: colors.surface },
+                { backgroundColor: profileAccent, borderColor: colors.surface },
               ]}>
               <Camera size={14} color={isDark ? '#0F0F0F' : '#FFFFFF'} />
             </View>
@@ -225,11 +228,11 @@ export default function ProfileScreen() {
             android_ripple={{ color: 'rgba(62,166,255,0.16)' }}
             style={({ pressed }) => [
               styles.outlinePillButton,
-              { borderColor: colors.accent },
+              { borderColor: profileAccent },
               pressed && styles.pressedPill,
             ]}
             onPress={handleEditProfile}>
-            <Text style={[styles.outlinePillText, { color: colors.accent }]}>
+            <Text style={[styles.outlinePillText, { color: profileAccent }]}>
               {t.editPranavoneProfile}
             </Text>
           </Pressable>
@@ -248,7 +251,7 @@ export default function ProfileScreen() {
               accessibilityLabel={t.edit}
               hitSlop={10}
               onPress={handleEditProfile}>
-              <Text style={[styles.editLink, { color: colors.accent }]}>
+              <Text style={[styles.editLink, { color: profileAccent }]}>
                 {t.edit}
               </Text>
             </Pressable>
@@ -267,7 +270,7 @@ export default function ProfileScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={skill}
                 onPress={handleEditProfile}>
-                <Text style={[styles.skillItem, { color: colors.accent }]}>
+                <Text style={[styles.skillItem, { color: profileAccent }]}>
                   {skill}
                 </Text>
               </Pressable>
@@ -276,68 +279,26 @@ export default function ProfileScreen() {
         </View>
       </ScrollView>
 
-      {/* Bottom Tab Bar */}
-      <View
-        style={[
-          styles.bottomNav,
-          { backgroundColor: colors.tabBar, borderTopColor: colors.border },
-        ]}>
-        {[
-          { key: 'Home', label: t.navHome, icon: Home },
-          { key: 'Course', label: t.navCourse, icon: BookOpen },
-          { key: 'Daily', label: t.navDaily, icon: PlaySquare, badge: t.newBadge },
-          { key: 'My Batch', label: t.navMyBatch, icon: Bookmark },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = tab.key === 'My Batch';
-          return (
-            <Pressable
-              key={tab.key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={tab.label}
-              style={styles.navItem}
-              onPress={() => {
-                if (tab.key === 'Home') {
-                  router.replace({
-                    pathname: '/home',
-                    params: {
-                      name: studentName,
-                      state: stateName,
-                      educationLevel,
-                      interests: interests.join(', '),
-                    },
-                  });
-                } else if (tab.key === 'Course') {
-                  router.push('/courses');
-                }
-              }}>
-              <View style={styles.navIconWrap}>
-                <Icon
-                  size={21}
-                  color={active ? (isDark ? '#F1F1F1' : BLUE) : colors.textMuted}
-                  strokeWidth={active ? 2.3 : 1.8}
-                />
-                {tab.badge ? (
-                  <View style={[styles.navBadge, { backgroundColor: colors.accent }]}>
-                    <Text style={[styles.navBadgeText, isDark && { color: '#0F0F0F' }]}>
-                      {tab.badge}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={[
-                  styles.navLabel,
-                  { color: colors.textMuted },
-                  active && { color: isDark ? '#F1F1F1' : BLUE, fontWeight: '700' },
-                ]}>
-                {tab.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {/* Floating WhatsApp-style Bottom Nav */}
+      <FloatingBottomNav
+        activeTab="My Batch"
+        badgeColor={profileAccent}
+        onSelectTab={(tab) => {
+          if (tab === 'Home') {
+            router.replace({
+              pathname: '/home',
+              params: {
+                name: studentName,
+                state: stateName,
+                educationLevel,
+                interests: interests.join(', '),
+              },
+            });
+          } else if (tab === 'Course') {
+            router.push('/courses');
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -352,7 +313,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3F6F8',
   },
   scrollContent: {
-    paddingBottom: 24,
+    paddingBottom: 100,
   },
   topCard: {
     backgroundColor: '#FFFFFF',
@@ -480,18 +441,18 @@ const styles = StyleSheet.create({
   },
   bottomNav: {
     flexDirection: 'row',
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#E5E7EB',
     backgroundColor: '#FFFFFF',
-    paddingTop: 6,
-    paddingBottom: 4,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   navItem: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 50,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 2,
   },
   navIconWrap: {
     position: 'relative',

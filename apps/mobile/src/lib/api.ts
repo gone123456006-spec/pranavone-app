@@ -21,7 +21,7 @@ function resolveApiUrl(): string {
     : 'http://localhost:5001/api/v1';
 }
 
-const API_BASE_URL = resolveApiUrl();
+export const API_BASE_URL = resolveApiUrl();
 
 export const api = axios.create({
   baseURL: API_BASE_URL,

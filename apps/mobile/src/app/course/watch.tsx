@@ -2,6 +2,7 @@ import { useEvent } from 'expo';
 import { Asset } from 'expo-asset';
 import { File, Paths } from 'expo-file-system';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
 import { VideoView } from 'expo-video';
 import {
   Award,
@@ -40,8 +41,8 @@ import {
   Alert,
   Animated,
   BackHandler,
+  Easing,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -56,11 +57,14 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { VoiceWaveform } from '@/components/voice-waveform';
+import { YouTubeLiveChat } from '@/components/youtube-live-chat';
 import { type CourseVideo } from '@/data/courses';
+import { getMobileSocket } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 import {
-  DEMO_LIVE_STUDENTS,
   getInitialLiveChat,
+  type LiveChatMessage,
+  resolveProtectedLessonMedia,
   useCoursesStore,
 } from '@/store/courses.store';
 import {
@@ -72,8 +76,8 @@ import {
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#0A66C2';
-const BLUE_LIGHT = '#E8F1FA';
+const BLUE = '#000000';
+const BLUE_LIGHT = '#F3F4F6';
 const PLAYBACK_RATES = [1.0, 1.25, 1.5, 2.0, 0.75] as const;
 const QUALITY_OPTIONS = ['Low', 'Medium', 'High'] as const;
 
@@ -106,9 +110,57 @@ export default function WatchVideoScreen() {
   const user = useAuthStore((s) => s.user);
   const profile = useAuthStore((s) => s.profile);
   const studentName = user?.name || profile?.name || 'Student';
+  const avatarKey = user?.id
+    ? `pranavone_profile_avatar_${user.id}`
+    : 'pranavone_profile_avatar_guest';
+  const [studentAvatarUri, setStudentAvatarUri] = useState<string | null>(
+    profile?.avatarUrl ?? null,
+  );
 
-  const course =
-    courses.find((c) => c.id === params.courseId) ?? courses[0]!;
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let active = true;
+    SecureStore.getItemAsync(avatarKey)
+      .then((savedUri) => {
+        if (active && savedUri) {
+          setStudentAvatarUri(savedUri);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [avatarKey]);
+
+  const EMPTY_VIDEO: CourseVideo = {
+    id: '',
+    title: '',
+    chapter: '',
+    duration: '0:00',
+    videoUrl: '',
+  };
+  const EMPTY_COURSE = {
+    id: '',
+    title: '',
+    category: '',
+    targetClass: '',
+    language: '',
+    examTag: '',
+    deliveryMode: 'Recorded' as const,
+    startedOn: '',
+    statusText: '',
+    price: '',
+    instructor: '',
+    duration: '',
+    level: '',
+    description: '',
+    bannerBg: '#F3F4F6',
+    bannerAccent: '#111827',
+    videos: [] as CourseVideo[],
+  };
+
+  const foundCourse = courses.find((c) => c.id === params.courseId) ?? courses[0];
+  const course = foundCourse ?? EMPTY_COURSE;
   const isLiveMode = params.mode === 'live' && Boolean(course.liveSession?.isLive);
   const liveVideo: CourseVideo | null = course.liveSession
     ? {
@@ -122,7 +174,8 @@ export default function WatchVideoScreen() {
   const initialVideo =
     (isLiveMode && liveVideo) ||
     course.videos.find((v) => v.id === params.videoId) ||
-    course.videos[0]!;
+    course.videos[0] ||
+    EMPTY_VIDEO;
 
   const player = getSharedVideoPlayer();
   const miniSessionAtMount = useRef(useMiniPlayerStore.getState().session).current;
@@ -144,44 +197,161 @@ export default function WatchVideoScreen() {
     : 0;
 
   const [activeVideo, setActiveVideo] = useState<CourseVideo>(initialVideo);
-  const [activeTab, setActiveTab] = useState<'overview' | 'contents' | 'chat' | 'students'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'contents' | 'chat'>(
     isLiveMode ? 'chat' : 'overview',
   );
   const [chatDraft, setChatDraft] = useState('');
   const [isDoubtMode, setIsDoubtMode] = useState(false);
-  const [showStudentsList, setShowStudentsList] = useState(false);
   const handRaised = Boolean(handRaisedByCourse[course.id]);
 
-  useEffect(() => {
-    if (!isLiveMode) return;
-    const timer = setInterval(() => {
-      const deltas = [1, 2, -1, 1, 0, -1, 2];
-      const delta = deltas[Math.floor(Math.random() * deltas.length)] ?? 1;
-      adjustLiveViewers(course.id, delta);
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [adjustLiveViewers, course.id, isLiveMode]);
+  // Real-time Socket.IO live room state
+  const [rtViewerCount, setRtViewerCount] = useState<number>(
+    course.liveSession?.viewerCount ?? 1,
+  );
+  const [rtMessages, setRtMessages] = useState<LiveChatMessage[] | null>(null);
+  const [rtPinned, setRtPinned] = useState<{ sender: string; text: string } | null>(null);
+  const [rtChatEnabled, setRtChatEnabled] = useState(true);
+  const [rtIsMuted, setRtIsMuted] = useState(false);
+  const socketConnectedRef = useRef(false);
 
   useEffect(() => {
-    if (!isLiveMode) return;
-    const demoStream = [
-      { sender: 'Sneha Patel', text: 'Ma’am, can we solve one more example on indeterminate forms?', type: 'doubt' as const, isTeacher: false },
-      { sender: 'Ananya Ma’am', text: 'Sure Sneha! Let’s solve lim(x→0) (sin x - x)/x³ next.', type: 'chat' as const, isTeacher: true },
-      { sender: 'Vikram Singh', text: 'Got it! Answer is -1/6.', type: 'chat' as const, isTeacher: false },
-      { sender: 'Kavya Nair', text: 'Thank you ma’am, this shortcut saved so much time!', type: 'chat' as const, isTeacher: false },
-    ];
-    let idx = 0;
-    const chatTimer = setInterval(() => {
-      if (idx >= demoStream.length) {
-        clearInterval(chatTimer);
-        return;
-      }
-      const next = demoStream[idx]!;
-      idx += 1;
-      sendLiveChatMessage(course.id, next.sender, next.text, next.type, next.isTeacher, false);
-    }, 7000);
-    return () => clearInterval(chatTimer);
-  }, [course.id, isLiveMode, sendLiveChatMessage]);
+    if (!isLiveMode || !course.id) return;
+    const socket = getMobileSocket();
+    const myUserId = user?.id ?? '';
+
+    const joinRoom = () => {
+      socketConnectedRef.current = true;
+      socket.emit('live:join', {
+        courseId: course.id,
+        profile: {
+          name: studentName,
+          phone: user?.phone,
+          avatarUrl: studentAvatarUri ?? undefined,
+          educationLevel: profile?.educationLevel,
+          state: profile?.state,
+        },
+      });
+    };
+
+    const handleState = (state: {
+      courseId: string;
+      viewerCount: number;
+      messages: Array<LiveChatMessage & { userId?: string }>;
+      pinnedMessage: { sender: string; text: string } | null;
+      chatEnabled: boolean;
+      mutedUserIds: string[];
+    }) => {
+      if (state.courseId !== course.id) return;
+      setRtViewerCount(Math.max(1, state.viewerCount ?? 1));
+      setRtMessages(
+        (state.messages ?? []).map((m) => ({
+          ...m,
+          isSelf: Boolean(myUserId && m.userId === myUserId),
+        })),
+      );
+      setRtPinned(state.pinnedMessage ?? null);
+      setRtChatEnabled(state.chatEnabled ?? true);
+      setRtIsMuted(Boolean(myUserId && state.mutedUserIds?.includes(myUserId)));
+    };
+
+    const handleViewers = (payload: { courseId: string; viewerCount: number }) => {
+      if (payload.courseId !== course.id) return;
+      setRtViewerCount(Math.max(1, payload.viewerCount ?? 1));
+    };
+
+    const handleMessage = (payload: {
+      courseId: string;
+      message: LiveChatMessage & { userId?: string };
+    }) => {
+      if (payload.courseId !== course.id) return;
+      const incoming: LiveChatMessage = {
+        ...payload.message,
+        isSelf: Boolean(myUserId && payload.message.userId === myUserId),
+      };
+      setRtMessages((prev) => [...(prev ?? []), incoming]);
+    };
+
+    const handleDeleted = (payload: { courseId: string; messageId: string }) => {
+      if (payload.courseId !== course.id) return;
+      setRtMessages((prev) => (prev ?? []).filter((m) => m.id !== payload.messageId));
+    };
+
+    const handlePinned = (payload: {
+      courseId: string;
+      pinnedMessage: { sender: string; text: string } | null;
+    }) => {
+      if (payload.courseId !== course.id) return;
+      setRtPinned(payload.pinnedMessage ?? null);
+    };
+
+    const handleModeration = (payload: {
+      courseId: string;
+      chatEnabled: boolean;
+      mutedUserIds: string[];
+    }) => {
+      if (payload.courseId !== course.id) return;
+      setRtChatEnabled(payload.chatEnabled ?? true);
+      setRtIsMuted(Boolean(myUserId && payload.mutedUserIds?.includes(myUserId)));
+    };
+
+    const handleBlocked = (payload: { courseId: string; reason?: string }) => {
+      if (payload.courseId !== course.id) return;
+      player.pause();
+      Alert.alert(
+        'Removed from Live Class',
+        payload.reason || 'You have been blocked from this live class.',
+        [{ text: 'OK', onPress: () => router.back() }],
+      );
+    };
+
+    const handleEnded = (payload: { courseId: string }) => {
+      if (payload.courseId !== course.id) return;
+      void useCoursesStore.getState().syncCoursesFromBackend();
+      Alert.alert(
+        'Live Class Ended',
+        'This live session has ended and has been saved as a recorded video.',
+        [{ text: 'OK', onPress: () => router.back() }],
+      );
+    };
+
+    socket.on('connect', joinRoom);
+    socket.on('live:state', handleState);
+    socket.on('live:viewers', handleViewers);
+    socket.on('live:message', handleMessage);
+    socket.on('live:message-deleted', handleDeleted);
+    socket.on('live:pinned', handlePinned);
+    socket.on('live:moderation', handleModeration);
+    socket.on('live:blocked', handleBlocked);
+    socket.on('live:ended', handleEnded);
+
+    if (socket.connected) {
+      joinRoom();
+    }
+
+    return () => {
+      socket.emit('live:leave', { courseId: course.id });
+      socket.off('connect', joinRoom);
+      socket.off('live:state', handleState);
+      socket.off('live:viewers', handleViewers);
+      socket.off('live:message', handleMessage);
+      socket.off('live:message-deleted', handleDeleted);
+      socket.off('live:pinned', handlePinned);
+      socket.off('live:moderation', handleModeration);
+      socket.off('live:blocked', handleBlocked);
+      socket.off('live:ended', handleEnded);
+    };
+  }, [
+    course.id,
+    isLiveMode,
+    player,
+    profile?.educationLevel,
+    profile?.state,
+    router,
+    studentAvatarUri,
+    studentName,
+    user?.id,
+    user?.phone,
+  ]);
   const [liked, setLiked] = useState(false);
   const [saved, setSaved] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -268,17 +438,29 @@ export default function WatchVideoScreen() {
       return;
     }
 
+    let cancelled = false;
     setLoadedVideoId(initialVideo.id);
-    player
-      .replaceAsync(initialVideo.videoUrl)
-      .then(() => {
-        player.loop = false;
-        player.preservesPitch = true;
-        player.playbackRate = 1.0;
-        player.play();
-      })
-      .catch(() => { });
-  }, [initialVideo.id, initialVideo.videoUrl, miniSessionAtMount, player, resumingFromMini]);
+
+    const loadInitial = async () => {
+      let source = initialVideo.videoUrl;
+      if (!source || initialVideo.hasProtectedMedia) {
+        const signed = await resolveProtectedLessonMedia(course.id, initialVideo.id);
+        if (signed?.videoUrl) source = signed.videoUrl;
+      }
+      if (cancelled || !source) return;
+      await player.replaceAsync(source);
+      if (cancelled) return;
+      player.loop = false;
+      player.preservesPitch = true;
+      player.playbackRate = 1.0;
+      player.play();
+    };
+
+    void loadInitial().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [course.id, initialVideo.hasProtectedMedia, initialVideo.id, initialVideo.videoUrl, miniSessionAtMount, player, resumingFromMini]);
 
   const { isPlaying } = useEvent(player, 'playingChange', {
     isPlaying: player.playing,
@@ -476,6 +658,7 @@ export default function WatchVideoScreen() {
       currentTime: player.currentTime || displayTimeRef.current,
       duration: player.duration > 0 ? player.duration : durationRef.current,
       isPlaying: optimisticPlaying,
+      isLive: isLiveMode,
     });
     if (router.canGoBack()) {
       router.back();
@@ -555,12 +738,21 @@ export default function WatchVideoScreen() {
 
     setDownloadingPdf(true);
     try {
-      const pdfModule =
-        activeVideo.pdfAsset ??
-        (require('@/assets/docs/class-01.pdf') as number);
-      const asset = Asset.fromModule(pdfModule);
-      await asset.downloadAsync();
-      const sourceUri = asset.localUri ?? asset.uri;
+      let sourceUri = activeVideo.pdfUrl ?? '';
+      if (!sourceUri && activeVideo.hasProtectedMedia) {
+        const signed = await resolveProtectedLessonMedia(course.id, activeVideo.id);
+        if (signed?.pdfUrl) sourceUri = signed.pdfUrl;
+      }
+      if (!sourceUri) {
+        if (activeVideo.pdfAsset) {
+          const asset = Asset.fromModule(activeVideo.pdfAsset);
+          await asset.downloadAsync();
+          sourceUri = asset.localUri ?? asset.uri;
+        } else {
+          Alert.alert('No PDF Available', 'No lecture notes PDF has been attached to this lesson yet.');
+          return;
+        }
+      }
 
       if (sourceUri.startsWith('http')) {
         await File.downloadFileAsync(sourceUri, destFile, { idempotent: true });
@@ -1023,16 +1215,72 @@ export default function WatchVideoScreen() {
       </Animated.View>
     ) : null;
 
-  const liveMessages = chatByCourse[course.id] ?? getInitialLiveChat();
+  const liveMessages =
+    rtMessages ?? chatByCourse[course.id] ?? getInitialLiveChat();
+  const chatKeyboardShift = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!isLiveMode || activeTab !== 'chat') {
+      chatKeyboardShift.setValue(0);
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const targetOffset = Math.max(0, e.endCoordinates.height - insets.bottom);
+      Animated.timing(chatKeyboardShift, {
+        toValue: targetOffset,
+        duration: Platform.OS === 'ios' ? e.duration || 250 : 120,
+        easing:
+          Platform.OS === 'ios'
+            ? Easing.bezier(0.38, 0.7, 0.125, 1.0)
+            : Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, (e) => {
+      Animated.timing(chatKeyboardShift, {
+        toValue: 0,
+        duration: Platform.OS === 'ios' ? e.duration || 250 : 120,
+        easing:
+          Platform.OS === 'ios'
+            ? Easing.bezier(0.38, 0.7, 0.125, 1.0)
+            : Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [activeTab, chatKeyboardShift, insets.bottom, isLiveMode]);
 
   const handleSendChat = () => {
-    if (!chatDraft.trim()) return;
-    sendLiveChatMessage(
-      course.id,
-      studentName,
-      chatDraft,
-      isDoubtMode ? 'doubt' : 'chat',
-    );
+    if (!chatDraft.trim() || !rtChatEnabled || rtIsMuted) return;
+    const text = chatDraft.trim();
+    const msgType = isDoubtMode ? 'doubt' : 'chat';
+    if (socketConnectedRef.current) {
+      getMobileSocket().emit('live:send-message', {
+        courseId: course.id,
+        sender: studentName,
+        text,
+        type: msgType,
+        avatarUrl: studentAvatarUri ?? undefined,
+      });
+    } else {
+      sendLiveChatMessage(
+        course.id,
+        studentName,
+        text,
+        msgType,
+        false,
+        true,
+        studentAvatarUri ?? undefined,
+      );
+    }
     setChatDraft('');
     setIsDoubtMode(false);
   };
@@ -1069,6 +1317,88 @@ export default function WatchVideoScreen() {
         </View>
       </Modal>
 
+      {isLiveMode && activeTab === 'chat' ? (
+        <Animated.View
+          style={{
+            flex: 1,
+            backgroundColor: colors.bg,
+            paddingBottom: chatKeyboardShift,
+          }}>
+          {/* Compact Live Header + Tabs */}
+          <View
+            style={[
+              styles.tabsRow,
+              {
+                paddingHorizontal: 16,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.border,
+                backgroundColor: colors.bg,
+              },
+            ]}>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: true }}
+              style={[styles.tabBtn, { borderBottomColor: colors.text }]}
+              onPress={() => setActiveTab('chat')}>
+              <Text style={[styles.tabText, { color: colors.text }]}>
+                {t.liveChat}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: false }}
+              style={styles.tabBtn}
+              onPress={() => setActiveTab('overview')}>
+              <Text style={[styles.tabText, { color: colors.textMuted }]}>
+                {t.overview}
+              </Text>
+            </Pressable>
+          </View>
+
+          <YouTubeLiveChat
+            instructorName={course.liveSession?.instructor ?? course.instructor}
+            liveTitle={course.liveSession?.title ?? course.title}
+            viewerCount={rtViewerCount}
+            studentName={studentName}
+            studentAvatarUri={studentAvatarUri}
+            messages={liveMessages}
+            pinnedMessage={rtPinned}
+            chatEnabled={rtChatEnabled}
+            isMuted={rtIsMuted}
+            handRaised={handRaised}
+            isDoubtMode={isDoubtMode}
+            chatDraft={chatDraft}
+            watchingLabel={t.watching}
+            placeholderLabel="Chat..."
+            onChangeDraft={setChatDraft}
+            onToggleDoubt={() => setIsDoubtMode((prev) => !prev)}
+            onToggleRaiseHand={() => {
+              const nextRaised = toggleRaiseHand(
+                course.id,
+                studentName,
+                studentAvatarUri ?? undefined,
+              );
+              if (socketConnectedRef.current) {
+                getMobileSocket().emit('live:raise-hand', {
+                  courseId: course.id,
+                  raised: nextRaised,
+                  sender: studentName,
+                  avatarUrl: studentAvatarUri ?? undefined,
+                });
+              }
+            }}
+            onSend={handleSendChat}
+            onSendReaction={(emoji) => {
+              if (socketConnectedRef.current) {
+                getMobileSocket().emit('live:reaction', {
+                  courseId: course.id,
+                  emoji,
+                });
+              }
+            }}
+          />
+        </Animated.View>
+      ) : (
       <ScrollView
         style={[styles.scroll, { backgroundColor: colors.bg }]}
         contentContainerStyle={styles.scrollContent}
@@ -1150,26 +1480,8 @@ export default function WatchVideoScreen() {
             </Pressable>
           </View>
 
-          {/* Overview | Contents Tabs */}
+          {/* Live Chat | Overview (Live) or Overview | Contents (Recorded) */}
           <View style={styles.tabsRow}>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'overview' }}
-              style={[
-                styles.tabBtn,
-                activeTab === 'overview' && { borderBottomColor: colors.text },
-              ]}
-              onPress={() => setActiveTab('overview')}>
-              <Text
-                style={[
-                  styles.tabText,
-                  { color: colors.textMuted },
-                  activeTab === 'overview' && { color: colors.text },
-                ]}>
-                {t.overview}
-              </Text>
-            </Pressable>
-
             {isLiveMode ? (
               <>
                 <Pressable
@@ -1191,419 +1503,64 @@ export default function WatchVideoScreen() {
                 </Pressable>
                 <Pressable
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: activeTab === 'students' }}
+                  accessibilityState={{ selected: activeTab === 'overview' }}
                   style={[
                     styles.tabBtn,
-                    activeTab === 'students' && { borderBottomColor: colors.text },
+                    activeTab === 'overview' && { borderBottomColor: colors.text },
                   ]}
-                  onPress={() => setActiveTab('students')}>
+                  onPress={() => setActiveTab('overview')}>
                   <Text
                     style={[
                       styles.tabText,
                       { color: colors.textMuted },
-                      activeTab === 'students' && { color: colors.text },
+                      activeTab === 'overview' && { color: colors.text },
                     ]}>
-                    Students ({course.liveSession?.viewerCount ?? 1})
+                    {t.overview}
                   </Text>
                 </Pressable>
               </>
             ) : (
-              <Pressable
-                accessibilityRole="tab"
-                accessibilityState={{ selected: activeTab === 'contents' }}
-                style={[
-                  styles.tabBtn,
-                  activeTab === 'contents' && { borderBottomColor: colors.text },
-                ]}
-                onPress={() => setActiveTab('contents')}>
-                <Text
+              <>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeTab === 'overview' }}
                   style={[
-                    styles.tabText,
-                    { color: colors.textMuted },
-                    activeTab === 'contents' && { color: colors.text },
-                  ]}>
-                  {t.contents}
-                </Text>
-              </Pressable>
+                    styles.tabBtn,
+                    activeTab === 'overview' && { borderBottomColor: colors.text },
+                  ]}
+                  onPress={() => setActiveTab('overview')}>
+                  <Text
+                    style={[
+                      styles.tabText,
+                      { color: colors.textMuted },
+                      activeTab === 'overview' && { color: colors.text },
+                    ]}>
+                    {t.overview}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeTab === 'contents' }}
+                  style={[
+                    styles.tabBtn,
+                    activeTab === 'contents' && { borderBottomColor: colors.text },
+                  ]}
+                  onPress={() => setActiveTab('contents')}>
+                  <Text
+                    style={[
+                      styles.tabText,
+                      { color: colors.textMuted },
+                      activeTab === 'contents' && { color: colors.text },
+                    ]}>
+                    {t.contents}
+                  </Text>
+                </Pressable>
+              </>
             )}
           </View>
         </View>
 
-        {activeTab === 'students' && isLiveMode ? (
-          <View style={styles.chatSection}>
-            <View
-              style={[
-                styles.studentsCard,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <Text style={[styles.studentsCardTitle, { color: colors.text }]}>
-                Live Classroom ({course.liveSession?.viewerCount ?? 1} {t.watching})
-              </Text>
-
-              {/* Instructor Row */}
-              <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
-                <View style={[styles.chatAvatar, { backgroundColor: colors.accent }]}>
-                  <Text
-                    style={[
-                      styles.chatAvatarText,
-                      { color: isDark ? '#0F0F0F' : '#FFFFFF' },
-                    ]}>
-                    {(course.liveSession?.instructor ?? 'T').charAt(0).toUpperCase()}
-                  </Text>
-                </View>
-                <View style={styles.studentInfo}>
-                  <Text style={[styles.studentNameText, { color: colors.text }]}>
-                    {course.liveSession?.instructor}
-                  </Text>
-                  <Text style={[styles.studentSubText, { color: colors.accent }]}>
-                    Instructor · Teaching Live
-                  </Text>
-                </View>
-              </View>
-
-              {/* Current Student (You) */}
-              <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
-                <View style={[styles.chatAvatar, { backgroundColor: colors.accentSoft }]}>
-                  <Text style={[styles.chatAvatarText, { color: colors.accent }]}>
-                    {studentName.charAt(0).toUpperCase()}
-                  </Text>
-                </View>
-                <View style={styles.studentInfo}>
-                  <Text style={[styles.studentNameText, { color: colors.text }]}>
-                    {studentName} (You)
-                  </Text>
-                  <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
-                    {handRaised ? '✋ Hand Raised' : 'Watching live'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Classmates */}
-              {DEMO_LIVE_STUDENTS.map((student) => (
-                <View
-                  key={student.id}
-                  style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
-                  <View style={[styles.chatAvatar, { backgroundColor: colors.chip }]}>
-                    <Text style={[styles.chatAvatarText, { color: colors.text }]}>
-                      {student.name.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.studentInfo}>
-                    <Text style={[styles.studentNameText, { color: colors.text }]}>
-                      {student.name}
-                    </Text>
-                    <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
-                      {student.city}
-                      {student.handRaised ? ' · ✋ Hand Raised' : ''}
-                    </Text>
-                  </View>
-                </View>
-              ))}
-
-              <Text style={[styles.studentsMoreText, { color: colors.textMuted }]}>
-                + {Math.max(0, (course.liveSession?.viewerCount ?? 10) - DEMO_LIVE_STUDENTS.length - 1)} more students watching
-              </Text>
-            </View>
-          </View>
-        ) : activeTab === 'chat' && isLiveMode ? (
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.chatSection}>
-            {/* Real-time Watching Count + Students List Toggle + Raise Hand Bar */}
-            <View
-              style={[
-                styles.liveControlsBar,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Toggle students list"
-                style={styles.liveWatchingWrap}
-                onPress={() => setShowStudentsList((prev) => !prev)}>
-                <View style={[styles.livePulseDot, { backgroundColor: colors.accent }]} />
-                <Users size={15} color={colors.accent} />
-                <Text style={[styles.liveWatchingText, { color: colors.text }]}>
-                  {course.liveSession?.viewerCount ?? 1} {t.watching}
-                </Text>
-                <Text style={[styles.studentsToggleLink, { color: colors.accent }]}>
-                  {showStudentsList ? 'Hide' : 'Students'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={handRaised ? 'Lower hand' : 'Raise hand'}
-                style={({ pressed }) => [
-                  styles.raiseHandBtn,
-                  {
-                    borderColor: colors.accent,
-                    backgroundColor: handRaised ? colors.accent : colors.accentSoft,
-                  },
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => toggleRaiseHand(course.id, studentName)}>
-                <Hand
-                  size={15}
-                  color={handRaised ? (isDark ? '#0F0F0F' : '#FFFFFF') : colors.accent}
-                />
-                <Text
-                  style={[
-                    styles.raiseHandText,
-                    {
-                      color: handRaised
-                        ? isDark
-                          ? '#0F0F0F'
-                          : '#FFFFFF'
-                        : colors.accent,
-                    },
-                  ]}>
-                  {handRaised ? 'Hand Raised' : 'Raise Hand'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {showStudentsList ? (
-              <View
-                style={[
-                  styles.studentsCard,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}>
-                <Text style={[styles.studentsCardTitle, { color: colors.text }]}>
-                  Live Classroom ({course.liveSession?.viewerCount ?? 1})
-                </Text>
-
-                {/* Instructor Row */}
-                <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
-                  <View style={[styles.chatAvatar, { backgroundColor: colors.accent }]}>
-                    <Text
-                      style={[
-                        styles.chatAvatarText,
-                        { color: isDark ? '#0F0F0F' : '#FFFFFF' },
-                      ]}>
-                      {(course.liveSession?.instructor ?? 'T').charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.studentInfo}>
-                    <Text style={[styles.studentNameText, { color: colors.text }]}>
-                      {course.liveSession?.instructor}
-                    </Text>
-                    <Text style={[styles.studentSubText, { color: colors.accent }]}>
-                      Instructor · Teaching Live
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Current Student (You) */}
-                <View style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
-                  <View style={[styles.chatAvatar, { backgroundColor: colors.accentSoft }]}>
-                    <Text style={[styles.chatAvatarText, { color: colors.accent }]}>
-                      {studentName.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.studentInfo}>
-                    <Text style={[styles.studentNameText, { color: colors.text }]}>
-                      {studentName} (You)
-                    </Text>
-                    <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
-                      {handRaised ? '✋ Hand Raised' : 'Watching live'}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Classmates */}
-                {DEMO_LIVE_STUDENTS.map((student) => (
-                  <View
-                    key={student.id}
-                    style={[styles.studentRow, { borderBottomColor: colors.divider }]}>
-                    <View style={[styles.chatAvatar, { backgroundColor: colors.chip }]}>
-                      <Text style={[styles.chatAvatarText, { color: colors.text }]}>
-                        {student.name.charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
-                    <View style={styles.studentInfo}>
-                      <Text style={[styles.studentNameText, { color: colors.text }]}>
-                        {student.name}
-                      </Text>
-                      <Text style={[styles.studentSubText, { color: colors.textMuted }]}>
-                        {student.city}
-                        {student.handRaised ? ' · ✋ Hand Raised' : ''}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-
-                <Text style={[styles.studentsMoreText, { color: colors.textMuted }]}>
-                  + {Math.max(0, (course.liveSession?.viewerCount ?? 10) - DEMO_LIVE_STUDENTS.length - 1)} more students watching
-                </Text>
-              </View>
-            ) : null}
-
-            <View
-              style={[
-                styles.chatPinnedBanner,
-                { backgroundColor: colors.accentSoft, borderColor: colors.border },
-              ]}>
-              <Text style={[styles.chatPinnedText, { color: colors.accent }]}>
-                {course.liveSession?.instructor} · {course.liveSession?.title}
-              </Text>
-            </View>
-
-            <View style={styles.chatList}>
-              {liveMessages.map((msg) => (
-                <View
-                  key={msg.id}
-                  style={[
-                    styles.chatRow,
-                    {
-                      backgroundColor: msg.isTeacher
-                        ? colors.accentSoft
-                        : msg.type === 'doubt'
-                          ? isDark
-                            ? '#1E293B'
-                            : '#F0F7FF'
-                          : colors.surface,
-                      borderColor:
-                        msg.isTeacher || msg.type === 'doubt' || msg.type === 'hand'
-                          ? colors.accent
-                          : colors.border,
-                    },
-                  ]}>
-                  <View
-                    style={[
-                      styles.chatAvatar,
-                      {
-                        backgroundColor: msg.isTeacher
-                          ? colors.accent
-                          : msg.isSelf
-                            ? colors.accentSoft
-                            : colors.chip,
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.chatAvatarText,
-                        {
-                          color: msg.isTeacher
-                            ? isDark
-                              ? '#0F0F0F'
-                              : '#FFFFFF'
-                            : colors.accent,
-                        },
-                      ]}>
-                      {msg.sender.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.chatBody}>
-                    <View style={styles.chatMetaRow}>
-                      <Text
-                        style={[
-                          styles.chatSender,
-                          { color: msg.isTeacher ? colors.accent : colors.text },
-                        ]}>
-                        {msg.sender}
-                      </Text>
-                      {msg.isTeacher ? (
-                        <View style={[styles.teacherPill, { backgroundColor: colors.accent }]}>
-                          <Text
-                            style={[
-                              styles.teacherPillText,
-                              isDark && { color: '#0F0F0F' },
-                            ]}>
-                            Instructor
-                          </Text>
-                        </View>
-                      ) : null}
-                      {msg.type === 'doubt' ? (
-                        <View style={[styles.teacherPill, { backgroundColor: colors.accent }]}>
-                          <Text
-                            style={[
-                              styles.teacherPillText,
-                              isDark && { color: '#0F0F0F' },
-                            ]}>
-                            Doubt
-                          </Text>
-                        </View>
-                      ) : null}
-                      {msg.type === 'hand' ? (
-                        <View style={[styles.teacherPill, { backgroundColor: colors.accentSoft }]}>
-                          <Text style={[styles.teacherPillText, { color: colors.accent }]}>
-                            ✋ Hand Raised
-                          </Text>
-                        </View>
-                      ) : null}
-                      <Text style={[styles.chatTime, { color: colors.textMuted }]}>
-                        · {msg.time}
-                      </Text>
-                    </View>
-                    <Text style={[styles.chatMessageText, { color: colors.text }]}>
-                      {msg.text}
-                    </Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-
-            <View
-              style={[
-                styles.chatInputBar,
-                { backgroundColor: colors.surface, borderTopColor: colors.border },
-              ]}
-              onTouchStart={(e) => e.stopPropagation()}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Mark as doubt"
-                style={({ pressed }) => [
-                  styles.doubtToggleBtn,
-                  {
-                    borderColor: isDoubtMode ? colors.accent : colors.border,
-                    backgroundColor: isDoubtMode ? colors.accentSoft : colors.chip,
-                  },
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => setIsDoubtMode((prev) => !prev)}>
-                <HelpCircle
-                  size={16}
-                  color={isDoubtMode ? colors.accent : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.doubtToggleText,
-                    { color: isDoubtMode ? colors.accent : colors.textSecondary },
-                  ]}>
-                  Doubt
-                </Text>
-              </Pressable>
-
-              <TextInput
-                style={[
-                  styles.chatInput,
-                  {
-                    backgroundColor: colors.inputBg,
-                    color: colors.text,
-                    borderColor: isDoubtMode ? colors.accent : colors.border,
-                  },
-                ]}
-                placeholder={isDoubtMode ? 'Ask your doubt to teacher...' : t.typeLiveMessage}
-                placeholderTextColor={colors.textMuted}
-                value={chatDraft}
-                onChangeText={setChatDraft}
-                returnKeyType="send"
-                onSubmitEditing={handleSendChat}
-              />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Send chat message"
-                style={({ pressed }) => [
-                  styles.chatSendBtn,
-                  { backgroundColor: colors.accent },
-                  pressed && styles.pressed,
-                ]}
-                onPress={handleSendChat}>
-                <Send size={18} color={isDark ? '#0F0F0F' : '#FFFFFF'} />
-              </Pressable>
-            </View>
-          </KeyboardAvoidingView>
-        ) : activeTab === 'overview' ? (
+        {activeTab === 'overview' ? (
           <>
             <View style={styles.overviewBody}>
               <Text style={[styles.metaDate, { color: colors.text }]}>
@@ -1715,6 +1672,7 @@ export default function WatchVideoScreen() {
           </View>
         )}
       </ScrollView>
+      )}
       {!isFullscreen ? renderMoreSheet() : null}
     </SafeAreaView>
   );
@@ -2140,7 +2098,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: BLUE,
+    backgroundColor: '#DC2626',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
