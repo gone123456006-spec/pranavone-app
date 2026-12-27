@@ -8,7 +8,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "../../apps/backend/node_modules/.bin/tsc --noEmit",
-    "typecheck": "../../apps/backend/node_modules/.bin/tsc --noEmit"
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
   }
 }
