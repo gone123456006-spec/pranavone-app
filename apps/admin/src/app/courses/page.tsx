@@ -3,15 +3,19 @@
 import {
   BookOpen,
   ChevronDown,
-  Edit3,
+  Eye,
+  EyeOff,
   FolderTree,
-  Globe,
   ImagePlus,
+  ListVideo,
+  Pencil,
   Plus,
   Radio,
   Search,
   Square,
-  Trash2,
+  Trash,
+  Upload,
+  Video,
   X,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -19,11 +23,13 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { AdminShell } from '@/components/admin-shell';
 import {
   ConfirmDialog,
-  EmptyState,
+  MetaInfoBanner,
+  MetaWelcomeCard,
   SkeletonGrid,
   StudentAppCourseCard,
 } from '@/components/ui';
 import { adminApi, uploadMediaFile } from '@/lib/api';
+import { formatFileSize } from '@/lib/media-compress';
 import { useAdminStore } from '@/store/admin.store';
 
 interface AdminCourse {
@@ -94,10 +100,36 @@ export default function CoursesManagementPage() {
   const [saving, setSaving] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<AdminCourse | null>(null);
+  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
   const [liveModalCourse, setLiveModalCourse] = useState<AdminCourse | null>(null);
   const [liveTitle, setLiveTitle] = useState('');
   const [liveChapter, setLiveChapter] = useState('');
   const [liveVideoUrl, setLiveVideoUrl] = useState('');
+
+  // Quick Upload Video to Course modal
+  const [videoModalCourse, setVideoModalCourse] = useState<AdminCourse | null>(null);
+  const [videoForm, setVideoForm] = useState({
+    title: '',
+    description: '',
+    teacherName: '',
+    durationText: '15:00',
+    videoKey: '',
+    videoUrl: '',
+    thumbnailKey: '',
+    thumbnailUrl: '',
+    pdfResources: [] as Array<{
+      title: string;
+      fileKey: string;
+      fileUrl: string;
+      sizeBytes?: number;
+    }>,
+    isPublished: true,
+  });
+  const [videoUploadPct, setVideoUploadPct] = useState<number | null>(null);
+  const [videoUploadStatus, setVideoUploadStatus] = useState<string>('');
+  const [videoThumbUploading, setVideoThumbUploading] = useState(false);
+  const [pdfUploading, setPdfUploading] = useState(false);
+  const [savingVideo, setSavingVideo] = useState(false);
 
   const fetchCourses = useCallback(async () => {
     try {
@@ -160,15 +192,221 @@ export default function CoursesManagementPage() {
         thumbnailKey: uploaded.fileKey,
         thumbnailUrl: uploaded.publicUrl,
       }));
-      pushToast({ title: 'Thumbnail uploaded', description: file.name });
-    } catch {
+      pushToast({
+        title: 'Thumbnail uploaded',
+        description:
+          uploaded.savedPercent > 0
+            ? `${formatFileSize(uploaded.originalSizeBytes)} → ${formatFileSize(uploaded.sizeBytes)} (${uploaded.savedPercent}% smaller)`
+            : `${file.name} (${formatFileSize(uploaded.sizeBytes)})`,
+      });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Please try again.');
       pushToast({
         title: 'Thumbnail upload failed',
-        description: 'Please check the file format and try again.',
+        description: msg,
         variant: 'error',
       });
     } finally {
       setUploadingThumb(false);
+    }
+  };
+
+  const openVideoUploadModal = (course: AdminCourse) => {
+    setVideoModalCourse(course);
+    setVideoForm({
+      title: '',
+      description: '',
+      teacherName: course.instructorName || admin?.name || 'Faculty',
+      durationText: '15:00',
+      videoKey: '',
+      videoUrl: '',
+      thumbnailKey: '',
+      thumbnailUrl: '',
+      pdfResources: [],
+      isPublished: true,
+    });
+    setVideoUploadPct(null);
+  };
+
+  const handleQuickVideoFile = async (file: File) => {
+    setVideoUploadPct(0);
+    setVideoUploadStatus('Uploading video...');
+    try {
+      const uploaded = await uploadMediaFile(
+        file,
+        'videos',
+        (pct) => {
+          setVideoUploadPct(pct);
+          setVideoUploadStatus(`Uploading video (${pct}%)...`);
+        },
+        (status) => setVideoUploadStatus(status),
+      );
+      setVideoForm((prev) => ({
+        ...prev,
+        videoKey: uploaded.fileKey,
+        videoUrl: uploaded.publicUrl,
+        title: prev.title || file.name.replace(/\.[^.]+$/, ''),
+      }));
+      pushToast({
+        title: 'Video uploaded',
+        description: `${file.name} (${formatFileSize(uploaded.sizeBytes)})`,
+      });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Please try again.');
+      pushToast({
+        title: 'Video upload failed',
+        description: msg,
+        variant: 'error',
+      });
+    } finally {
+      setVideoUploadPct(null);
+      setVideoUploadStatus('');
+    }
+  };
+
+  const handleQuickVideoThumb = async (file: File) => {
+    setVideoThumbUploading(true);
+    try {
+      const uploaded = await uploadMediaFile(file, 'thumbnails');
+      setVideoForm((prev) => ({
+        ...prev,
+        thumbnailKey: uploaded.fileKey,
+        thumbnailUrl: uploaded.publicUrl,
+      }));
+      pushToast({
+        title: 'Video thumbnail uploaded',
+        description:
+          uploaded.savedPercent > 0
+            ? `${formatFileSize(uploaded.originalSizeBytes)} → ${formatFileSize(uploaded.sizeBytes)} (${uploaded.savedPercent}% smaller)`
+            : `${file.name} (${formatFileSize(uploaded.sizeBytes)})`,
+      });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Please try again.');
+      pushToast({ title: 'Thumbnail upload failed', description: msg, variant: 'error' });
+    } finally {
+      setVideoThumbUploading(false);
+    }
+  };
+
+  const handleQuickPdfFile = async (files: FileList) => {
+    setPdfUploading(true);
+    try {
+      const added: Array<{
+        title: string;
+        fileKey: string;
+        fileUrl: string;
+        sizeBytes?: number;
+      }> = [];
+      for (const f of Array.from(files)) {
+        const uploaded = await uploadMediaFile(f, 'pdfs');
+        added.push({
+          title: f.name,
+          fileKey: uploaded.fileKey,
+          fileUrl: uploaded.publicUrl || uploaded.fileKey,
+          sizeBytes: uploaded.sizeBytes,
+        });
+      }
+      setVideoForm((prev) => ({
+        ...prev,
+        pdfResources: [...prev.pdfResources, ...added],
+      }));
+      pushToast({ title: `${added.length} PDF(s) attached` });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Please try again.');
+      pushToast({ title: 'PDF upload failed', description: msg, variant: 'error' });
+    } finally {
+      setPdfUploading(false);
+    }
+  };
+
+  const handleSaveQuickVideo = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!videoModalCourse || !videoForm.title.trim()) return;
+    if (!videoForm.videoKey && !videoForm.videoUrl.trim()) {
+      pushToast({
+        title: 'Please upload a video file or paste a video URL',
+        variant: 'error',
+      });
+      return;
+    }
+    setSavingVideo(true);
+    try {
+      const detailRes = await adminApi.get(`/admin/courses/${videoModalCourse.id}`);
+      const detail = detailRes.data.data as {
+        sections?: Array<{
+          id: string;
+          chapters?: Array<{ id: string; lessons?: Array<{ id: string }> }>;
+        }>;
+      };
+      let sectionId = detail.sections?.[0]?.id;
+      let chapterId = detail.sections?.[0]?.chapters?.[0]?.id;
+      let lessonOrder = detail.sections?.[0]?.chapters?.[0]?.lessons?.length ?? 0;
+
+      if (!sectionId) {
+        const secRes = await adminApi.post(
+          `/admin/courses/${videoModalCourse.id}/sections`,
+          { title: 'Section 1: Video Lectures', order: 0 },
+        );
+        sectionId = (secRes.data.data as { id: string }).id;
+        chapterId = undefined;
+        lessonOrder = 0;
+      }
+      if (!chapterId) {
+        const chRes = await adminApi.post(`/admin/sections/${sectionId}/chapters`, {
+          courseId: videoModalCourse.id,
+          title: 'Chapter 1: All Lessons',
+          order: 0,
+        });
+        chapterId = (chRes.data.data as { id: string }).id;
+        lessonOrder = 0;
+      }
+
+      await adminApi.post(`/admin/chapters/${chapterId}/lessons`, {
+        courseId: videoModalCourse.id,
+        subjectId: sectionId,
+        title: videoForm.title.trim(),
+        description: videoForm.description.trim(),
+        teacherName: videoForm.teacherName.trim() || 'Faculty',
+        durationText: videoForm.durationText.trim() || '15:00',
+        videoKey: videoForm.videoKey || undefined,
+        videoUrl: videoForm.videoUrl.trim() || undefined,
+        thumbnailKey: videoForm.thumbnailKey || undefined,
+        thumbnailUrl: videoForm.thumbnailUrl || undefined,
+        pdfResources: videoForm.pdfResources,
+        order: lessonOrder,
+        isPublished: videoForm.isPublished,
+      });
+
+      pushToast({
+        title: 'Video added to course',
+        description: `"${videoForm.title.trim()}" is synced to the student app.`,
+      });
+      setVideoModalCourse(null);
+      void fetchCourses();
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Could not save video lesson.');
+      pushToast({
+        title: 'Could not save video',
+        description: msg,
+        variant: 'error',
+      });
+    } finally {
+      setSavingVideo(false);
     }
   };
 
@@ -289,10 +527,10 @@ export default function CoursesManagementPage() {
         </button>
       }
     >
-      {/* Search + Status Pills */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#DDDFE2] bg-white p-3 dark:border-[#272727] dark:bg-[#181818]">
-        <div className="flex min-w-[180px] flex-1 items-center gap-2 rounded-lg border border-[#DDDFE2] bg-[#F5F6F7] px-3 py-2 dark:border-[#2F2F2F] dark:bg-[#242526]">
-          <Search className="h-4 w-4 shrink-0 text-[#65676B]" />
+      {/* Compact Meta Ads Search + Status Tabs */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DDDFE2] bg-white p-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-[#272727] dark:bg-[#181818]">
+        <div className="flex min-w-[180px] flex-1 items-center gap-2 rounded-md border border-[#CCD0D5] bg-white px-2.5 py-1.5 dark:border-[#2F2F2F] dark:bg-[#242526]">
+          <Search className="h-3.5 w-3.5 shrink-0 text-[#65676B]" />
           <input
             type="text"
             value={search}
@@ -302,13 +540,13 @@ export default function CoursesManagementPage() {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           {(['all', 'published', 'draft', 'unpublished'] as const).map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-bold capitalize transition-colors ${
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
                 statusFilter === st
                   ? 'border-[#0866FF] bg-[#E7F3FF] text-[#0866FF] dark:border-[#60A5FA] dark:bg-[#1D2D44] dark:text-[#60A5FA]'
                   : 'border-[#DDDFE2] bg-white text-[#65676B] hover:bg-[#F5F6F7] dark:border-[#2F2F2F] dark:bg-[#242526] dark:text-[#AAAAAA]'
@@ -320,20 +558,54 @@ export default function CoursesManagementPage() {
         </div>
       </div>
 
+      <MetaInfoBanner
+        title={admin?.adminRole === 'teacher' ? 'Welcome to Teacher Studio' : 'Course Management Hub'}
+        description="Create courses, attach PDF notes, host live classes, and upload videos that compress automatically in the background."
+        actionLabel="Open Uploads Queue"
+        onAction={() => router.push('/uploads')}
+      />
+
       {loading ? (
         <SkeletonGrid count={3} />
       ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={<BookOpen className="h-5 w-5" />}
-          title="No courses found"
-          subtitle="Create a course to get started."
-          action={
+        <MetaWelcomeCard
+          variant="welcome"
+          title="Welcome to Pranavone Courses"
+          subtitle="Bring your teaching ideas to life and publish courses directly to the student mobile app."
+          bullets={[
+            {
+              icon: <BookOpen className="h-4 w-4" />,
+              text: 'Create courses with a live preview of the exact student app card.',
+            },
+            {
+              icon: <Video className="h-4 w-4" />,
+              text: 'Upload recorded videos in the background with automatic compression & duration.',
+            },
+            {
+              icon: <FolderTree className="h-4 w-4" />,
+              text: 'Organize lessons cleanly into sections, chapters, and PDF notes.',
+            },
+            {
+              icon: <Radio className="h-4 w-4" />,
+              text: 'Start live classes anytime and auto-save recordings when finished.',
+            },
+          ]}
+          primaryAction={
             <button
               type="button"
               onClick={openCreateModal}
-              className="rounded-full bg-black px-5 py-2 text-xs font-bold text-white dark:bg-white dark:text-black"
+              className="rounded-lg bg-[#0866FF] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
             >
               + Create Course
+            </button>
+          }
+          secondaryAction={
+            <button
+              type="button"
+              onClick={() => router.push('/uploads')}
+              className="rounded-lg border border-[#CCD0D5] bg-white px-4 py-2 text-xs font-semibold text-[#1C1E21] hover:bg-[#F5F6F7] dark:border-[#3A3B3C] dark:bg-[#242526] dark:text-[#F1F1F1]"
+            >
+              Uploads Manager
             </button>
           }
         />
@@ -378,24 +650,24 @@ export default function CoursesManagementPage() {
                   {course.status} · {course.lessonsCount}V · {course.pdfsCount}P
                 </span>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
                       router.push(`/course-content?courseId=${course.id}`)
                     }
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#F0F2F5] text-[#1C1E21] hover:bg-[#E4E6EB] dark:bg-[#272727] dark:text-[#F1F1F1]"
-                    title="Course Content"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#F0F2F5] text-[#1C1E21] transition-colors hover:bg-[#E4E6EB] dark:bg-[#272727] dark:text-[#F1F1F1]"
+                    title="Manage Videos & Lessons"
                     aria-label="Course Content"
                   >
-                    <FolderTree className="h-4 w-4" />
+                    <ListVideo className="h-4 w-4" />
                   </button>
 
                   {course.liveSession?.isLive ? (
                     <button
                       type="button"
                       onClick={() => void handleEndLiveAndSave(course)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#FEE2E2] text-[#DC2626]"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FEE2E2] text-[#DC2626] transition-colors hover:bg-[#FECACA]"
                       title="End Live & Save Recording"
                       aria-label="End Live"
                     >
@@ -410,7 +682,7 @@ export default function CoursesManagementPage() {
                         setLiveChapter('Live Interactive Classroom');
                         setLiveVideoUrl('');
                       }}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DC2626]/40 text-[#DC2626] hover:bg-[#FEE2E2]/50"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FEE2E2]/70 text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
                       title="Go Live"
                       aria-label="Go Live"
                     >
@@ -421,35 +693,48 @@ export default function CoursesManagementPage() {
                   <button
                     type="button"
                     onClick={() => void handleQuickStatusToggle(course)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#0866FF] hover:bg-[#E7F3FF] dark:text-[#60A5FA]"
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                      course.status === 'published'
+                        ? 'bg-[#E7F3FF] text-[#0866FF] hover:bg-[#DBEAFE] dark:bg-[#1D2D44] dark:text-[#60A5FA]'
+                        : 'bg-[#F0F2F5] text-[#65676B] hover:bg-[#E4E6EB] dark:bg-[#272727] dark:text-[#AAAAAA]'
+                    }`}
                     title={
-                      course.status === 'published' ? 'Unpublish' : 'Publish'
+                      course.status === 'published'
+                        ? 'Published (click to hide)'
+                        : 'Hidden (click to publish)'
                     }
                     aria-label={
                       course.status === 'published' ? 'Unpublish' : 'Publish'
                     }
                   >
-                    <Globe className="h-4 w-4" />
+                    {course.status === 'published' ? (
+                      <Eye className="h-4 w-4" />
+                    ) : (
+                      <EyeOff className="h-4 w-4" />
+                    )}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => openEditModal(course)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#65676B] hover:bg-[#F0F2F5] dark:text-[#AAAAAA]"
-                    title="Edit"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#F0F2F5] text-[#4B4F56] transition-colors hover:bg-[#E4E6EB] dark:bg-[#272727] dark:text-[#CCCCCC]"
+                    title="Edit Course"
                     aria-label="Edit Course"
                   >
-                    <Edit3 className="h-4 w-4" />
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setDeleteTarget(course)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#DC2626] hover:bg-[#FEE2E2]/60"
-                    title="Delete"
+                    onClick={() => {
+                      setDeleteStep(1);
+                      setDeleteTarget(course);
+                    }}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FEE2E2]/60 text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+                    title="Delete Course"
                     aria-label="Delete Course"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -786,7 +1071,7 @@ export default function CoursesManagementPage() {
                             title="Remove"
                             className="flex h-7 w-7 items-center justify-center rounded-md bg-[#FEE2E2] text-[#DC2626]"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -930,14 +1215,200 @@ export default function CoursesManagementPage() {
         </div>
       ) : null}
 
+      {/* Quick Upload Video to Course Modal */}
+      {videoModalCourse ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+          <form
+            onSubmit={(e) => void handleSaveQuickVideo(e)}
+            className="w-full max-w-lg space-y-4 rounded-2xl border border-[#DDDFE2] bg-white p-5 shadow-2xl dark:border-[#272727] dark:bg-[#181818]"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-[#1C1E21] dark:text-[#F1F1F1]">
+                  Upload Video to Course
+                </h3>
+                <p className="truncate text-xs text-[#65676B] dark:text-[#AAAAAA]">
+                  {videoModalCourse.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVideoModalCourse(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#272727]"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">Video Title*</label>
+              <input
+                type="text"
+                required
+                value={videoForm.title}
+                onChange={(e) => setVideoForm({ ...videoForm, title: e.target.value })}
+                placeholder="e.g. Lecture 1: Introduction & Basics"
+                className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3 py-2 text-xs outline-none focus:border-black dark:border-[#272727] dark:focus:border-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold">Teacher Name</label>
+                <input
+                  type="text"
+                  value={videoForm.teacherName}
+                  onChange={(e) =>
+                    setVideoForm({ ...videoForm, teacherName: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3 py-2 text-xs outline-none dark:border-[#272727]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold">Duration</label>
+                <input
+                  type="text"
+                  value={videoForm.durationText}
+                  onChange={(e) =>
+                    setVideoForm({ ...videoForm, durationText: e.target.value })
+                  }
+                  placeholder="24:15"
+                  className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3 py-2 text-xs outline-none dark:border-[#272727]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2.5 rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 dark:border-[#272727] dark:bg-[#212121]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold">Video File (Firebase Storage)</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-black px-3.5 py-1.5 text-[11px] font-bold text-white dark:bg-white dark:text-black">
+                  <Upload className="h-3.5 w-3.5" />
+                  {videoUploadPct !== null ? videoUploadStatus || `Uploading ${videoUploadPct}%` : 'Choose Video'}
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={videoUploadPct !== null}
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleQuickVideoFile(f);
+                    }}
+                  />
+                </label>
+              </div>
+              {videoForm.videoKey ? (
+                <p className="text-[11px] font-semibold text-[#057642]">
+                  Video file uploaded and ready to save.
+                </p>
+              ) : null}
+              <input
+                type="text"
+                value={videoForm.videoUrl}
+                onChange={(e) => setVideoForm({ ...videoForm, videoUrl: e.target.value })}
+                placeholder="Or paste direct video URL..."
+                className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs outline-none dark:border-[#272727] dark:bg-[#181818]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">Description (optional)</label>
+              <textarea
+                rows={2}
+                value={videoForm.description}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, description: e.target.value })
+                }
+                placeholder="Topics covered in this video..."
+                className="w-full rounded-xl border border-[#D1D5DB] bg-transparent p-2.5 text-xs outline-none dark:border-[#272727]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E5E7EB] px-3 py-1.5 text-[11px] font-bold hover:bg-[#F3F4F6] dark:border-[#272727] dark:hover:bg-[#272727]">
+                <ImagePlus className="h-3.5 w-3.5" />
+                {videoThumbUploading ? 'Uploading...' : 'Video Thumbnail (optional)'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={videoThumbUploading}
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleQuickVideoThumb(f);
+                  }}
+                />
+              </label>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#0A66C2] px-3 py-1.5 text-[11px] font-bold text-[#0A66C2] dark:border-[#3EA6FF] dark:text-[#3EA6FF]">
+                <Upload className="h-3 w-3" />
+                {pdfUploading ? 'Uploading PDF...' : 'Attach PDF Notes'}
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  multiple
+                  disabled={pdfUploading}
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) void handleQuickPdfFile(e.target.files);
+                  }}
+                />
+              </label>
+            </div>
+            {(videoForm.thumbnailUrl || videoForm.pdfResources.length > 0) ? (
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-[#057642]">
+                {videoForm.thumbnailUrl ? <span>Video thumbnail attached</span> : null}
+                {videoForm.pdfResources.length > 0 ? (
+                  <span>{videoForm.pdfResources.length} PDF(s) attached</span>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setVideoModalCourse(null)}
+                className="rounded-full border border-[#E5E7EB] px-4 py-2 text-xs font-bold dark:border-[#272727]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingVideo || videoUploadPct !== null || pdfUploading}
+                className="rounded-full bg-black px-5 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
+              >
+                {savingVideo ? 'Saving...' : 'Save Video'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title={`Delete "${deleteTarget?.title}"?`}
-        description="This permanently removes the course along with its sections, chapters, and video lessons."
-        confirmLabel="Delete Course"
+        title={
+          deleteStep === 1
+            ? `Delete "${deleteTarget?.title}"?`
+            : `Final confirmation: Delete "${deleteTarget?.title}"?`
+        }
+        description={
+          deleteStep === 1
+            ? 'Step 1 of 2: Are you sure you want to delete this course? All sections, chapters, videos, thumbnails, and PDFs will be removed.'
+            : 'Step 2 of 2: This action cannot be undone. All course records and uploaded files will be permanently deleted from MongoDB and Firebase Storage to free up space.'
+        }
+        confirmLabel={deleteStep === 1 ? 'Yes, Continue' : 'Permanently Delete'}
         destructive
-        onConfirm={() => void handleDeleteCourse()}
-        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteStep === 1) {
+            setDeleteStep(2);
+          } else {
+            void handleDeleteCourse().finally(() => setDeleteStep(1));
+          }
+        }}
+        onCancel={() => {
+          setDeleteStep(1);
+          setDeleteTarget(null);
+        }}
       />
     </AdminShell>
   );

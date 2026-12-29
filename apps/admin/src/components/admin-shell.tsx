@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sun,
+  Upload,
   UserCircle2,
   Users,
   X,
@@ -31,12 +32,13 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { ConfirmDialog, ToastViewport } from '@/components/ui';
-import { adminApi } from '@/lib/api';
+import { ConfirmDialog } from '@/components/ui';
+import { adminApi, refreshAdminAccessToken } from '@/lib/api';
 import {
   type AdminProfile,
   type TeacherAccountSummary,
   canAccessModule,
+  hasStoredAdminSession,
   useAdminStore,
 } from '@/store/admin.store';
 
@@ -49,6 +51,12 @@ const MAIN_ADMIN_NAV_ITEMS = [
     label: 'Course Content',
     href: '/course-content',
     icon: FolderTree,
+  },
+  {
+    key: 'uploads',
+    label: 'Uploads',
+    href: '/uploads',
+    icon: Upload,
   },
   {
     key: 'live-studio',
@@ -82,11 +90,12 @@ const MAIN_ADMIN_NAV_ITEMS = [
 const TEACHER_STUDIO_NAV_ITEMS = [
   { key: 'courses', label: 'Courses', href: '/courses', icon: BookOpen },
   { key: 'course-content', label: 'Content', href: '/course-content', icon: FolderTree },
+  { key: 'uploads', label: 'Uploads', href: '/uploads', icon: Upload },
   { key: 'live-studio', label: 'Live Classes', href: '/live-studio', icon: Radio },
   { key: 'profile', label: 'Profile', href: '/profile', icon: UserCircle2 },
 ] as const;
 
-const TEACHER_ALLOWED_PATHS = ['/courses', '/course-content', '/live-studio', '/profile'];
+const TEACHER_ALLOWED_PATHS = ['/courses', '/course-content', '/uploads', '/live-studio', '/profile'];
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Main Admin',
@@ -141,6 +150,8 @@ export function AdminShell({
   const admin = useAdminStore((s) => s.admin);
   const checkedAuth = useAdminStore((s) => s.checkedAuth);
   const setAdmin = useAdminStore((s) => s.setAdmin);
+  const hydrateAuth = useAdminStore((s) => s.hydrateAuth);
+  const clearAdminAuth = useAdminStore((s) => s.clearAdminAuth);
   const isDark = useAdminStore((s) => s.isDark);
   const toggleDarkMode = useAdminStore((s) => s.toggleDarkMode);
   const hydrateTheme = useAdminStore((s) => s.hydrateTheme);
@@ -156,6 +167,7 @@ export function AdminShell({
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [checkingVerify, setCheckingVerify] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const switcherRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -171,9 +183,21 @@ export function AdminShell({
 
   useEffect(() => {
     let cancelled = false;
+
+    // 1. Only redirect to /login if there is NO stored session at all
+    //    (user has never logged in or explicitly clicked Logout).
+    if (!hasStoredAdminSession()) {
+      router.replace('/login');
+      return;
+    }
+
+    // 2. Restore persisted session synchronously so refresh/offline never logs out.
+    hydrateAuth();
+
     refreshMe()
       .then((profile) => {
         if (cancelled) return;
+        setReconnecting(false);
         if (profile.adminRole === 'teacher') {
           if (profile.profileCompleted === false && pathname !== '/profile') {
             router.replace('/profile');
@@ -204,13 +228,41 @@ export function AdminShell({
       })
       .catch(() => {
         if (cancelled) return;
-        setAdmin(null);
-        router.replace('/login');
+        // STRICT RULE: Never clear auth or redirect to /login on any error
+        // (401, 403, 5xx, offline, or server restart).
+        setReconnecting(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [pathname, refreshMe, router, setAdmin, setTeachersList]);
+  }, [hydrateAuth, pathname, refreshMe, router, setTeachersList]);
+
+  // Silent background token renewal on reconnect, tab focus, and every 30 min
+  useEffect(() => {
+    const renewSilently = () => {
+      if (!hasStoredAdminSession()) return;
+      void refreshAdminAccessToken()
+        .then(() => refreshMe())
+        .then(() => setReconnecting(false))
+        .catch(() => {});
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        renewSilently();
+      }
+    };
+
+    window.addEventListener('online', renewSilently);
+    document.addEventListener('visibilitychange', handleVisibility);
+    const interval = window.setInterval(renewSilently, 30 * 60 * 1000);
+
+    return () => {
+      window.removeEventListener('online', renewSilently);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(interval);
+    };
+  }, [refreshMe]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -229,15 +281,14 @@ export function AdminShell({
 
   const handleLogout = async () => {
     setLogoutOpen(false);
-    const wasTeacher = admin?.adminRole === 'teacher';
     try {
       await adminApi.post('/admin/auth/logout');
     } catch {
-      // Ignore network errors during logout
+      // Ignore network errors during explicit logout
     }
-    setAdmin(null);
+    clearAdminAuth();
     pushToast({ title: 'Logged out' });
-    router.replace(wasTeacher ? '/login' : '/login');
+    router.replace('/login');
   };
 
   const handleCheckVerification = async () => {
@@ -275,10 +326,33 @@ export function AdminShell({
 
   if (!checkedAuth || !admin) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F0F2F5] dark:bg-[#0F0F0F]">
-        <div className="flex flex-col items-center gap-3">
+      <div className="flex min-h-screen items-center justify-center bg-[#F0F2F5] px-4 dark:bg-[#0F0F0F]">
+        <div className="flex flex-col items-center gap-3 text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="Pranavone" className="h-12 w-12 object-contain" />
+          {reconnecting ? (
+            <>
+              <p className="text-sm font-bold text-[#1C1E21] dark:text-[#F1F1F1]">
+                Reconnecting to Pranavone...
+              </p>
+              <p className="max-w-xs text-xs text-[#65676B] dark:text-[#AAAAAA]">
+                You are still signed in. Check your connection and retry.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setReconnecting(false);
+                  void refreshAdminAccessToken()
+                    .then(() => refreshMe())
+                    .catch(() => setReconnecting(true));
+                }}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-black px-4 py-2 text-xs font-bold text-white hover:opacity-90 dark:bg-white dark:text-black"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Retry</span>
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
     );
@@ -585,13 +659,12 @@ export function AdminShell({
         <ConfirmDialog
           open={logoutOpen}
           title="Log out?"
-          description="Your session will be closed on this browser."
+          description="Your session will be closed on this browser. Active video uploads will keep running safely in the background."
           confirmLabel="Log out"
           destructive
           onConfirm={() => void handleLogout()}
           onCancel={() => setLogoutOpen(false)}
         />
-        <ToastViewport />
       </div>
     );
   }
@@ -927,14 +1000,12 @@ export function AdminShell({
       <ConfirmDialog
         open={logoutOpen}
         title="Log out?"
-        description="Your current session will be closed on this browser."
+        description="Your current session will be closed on this browser. Any active video uploads will keep running safely."
         confirmLabel="Log out"
         destructive
         onConfirm={() => void handleLogout()}
         onCancel={() => setLogoutOpen(false)}
       />
-
-      <ToastViewport />
     </div>
   );
 }

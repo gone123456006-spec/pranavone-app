@@ -76,7 +76,8 @@ export function createApp(): express.Express {
     skip: (req) =>
       env.NODE_ENV === 'test' ||
       req.path === '/health' ||
-      req.path === '/ping',
+      req.path === '/ping' ||
+      req.path.startsWith('/uploads/transfer/'),
     message: {
       success: false,
       message: 'Too many requests. Please slow down and try again shortly.',

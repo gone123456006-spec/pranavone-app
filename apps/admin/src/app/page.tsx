@@ -29,7 +29,8 @@ import {
   YAxis,
 } from 'recharts';
 import { AdminShell } from '@/components/admin-shell';
-import { SkeletonGrid } from '@/components/ui';
+import { AdminIllustration } from '@/components/illustrations';
+import { EmptyState, MetaInfoBanner, SkeletonGrid } from '@/components/ui';
 import { adminApi } from '@/lib/api';
 import { useAdminStore } from '@/store/admin.store';
 
@@ -214,35 +215,109 @@ export default function AdminDashboardPage() {
         </button>
       }
     >
+      <MetaInfoBanner
+        title="Pranavone Admin Overview"
+        description="Track student registrations, active courses, live sessions, and video uploads in real time. Changes sync automatically with the student mobile app."
+      />
       {loading && !data ? (
         <SkeletonGrid count={8} />
       ) : data ? (
         <div className="space-y-6">
-          {/* 11 Overview Metric Cards */}
-          <section className="grid gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
-            {cards.map((card) => {
-              const Icon = card.icon;
-              return (
-                <div
-                  key={card.label}
-                  className="flex items-center justify-between rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-2xs dark:border-[#272727] dark:bg-[#181818]"
-                >
-                  <div>
-                    <p className="text-xs font-semibold text-[#6B7280] dark:text-[#AAAAAA]">
-                      {card.label}
-                    </p>
-                    <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-[#111827] dark:text-[#F1F1F1]">
+          {/* Meta Ads-Style Performance Overview Card */}
+          <section className="rounded-xl border border-[#DDDFE2] bg-white p-5 shadow-2xs dark:border-[#272727] dark:bg-[#181818]">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold tracking-tight text-[#1C1E21] dark:text-[#F1F1F1]">
+                  Performance overview
+                </h2>
+                <p className="mt-0.5 text-xs text-[#65676B] dark:text-[#AAAAAA]">
+                  Compared with live student and course activity
+                </p>
+              </div>
+              <div className="inline-flex overflow-hidden rounded-lg border border-[#CCD0D5] bg-white dark:border-[#3A3B3C] dark:bg-[#242526]">
+                {([
+                  { key: 'daily', label: 'Daily' },
+                  { key: 'weekly', label: 'Last 7 days' },
+                  { key: 'monthly', label: 'Last 30 days' },
+                ] as const).map((item, idx) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setRange(item.key)}
+                    className={`px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      idx > 0 ? 'border-l border-[#CCD0D5] dark:border-[#3A3B3C]' : ''
+                    } ${
+                      range === item.key
+                        ? 'bg-[#E4E6EB] text-[#1C1E21] dark:bg-[#3A3B3C] dark:text-white'
+                        : 'text-[#4B4F56] hover:bg-[#F5F6F7] dark:text-[#AAAAAA] dark:hover:bg-[#2E2F31]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <span className="inline-flex items-center rounded-full bg-[#E7F3FF] px-3 py-1 text-xs font-semibold text-[#0866FF] dark:bg-[#1D2D44] dark:text-[#60A5FA]">
+                All courses &amp; students
+              </span>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+              {cards.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <div
+                    key={card.label}
+                    className="flex min-h-[104px] flex-col justify-between rounded-lg border border-[#DDDFE2] bg-white p-4 transition-colors hover:border-[#BCC0C4] dark:border-[#2F2F2F] dark:bg-[#1F2022]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-xs font-medium text-[#4B4F56] dark:text-[#CBD5E1]">
+                        {card.label}
+                      </p>
+                      <Icon className="h-4 w-4 shrink-0 text-[#65676B] dark:text-[#9CA3AF]" />
+                    </div>
+                    <p className="mt-3 text-2xl font-extrabold tracking-tight text-[#1C1E21] dark:text-[#F1F1F1]">
                       {card.value}
                     </p>
                   </div>
-                  <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.accent}`}
-                  >
-                    <Icon className="h-5 w-5" />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Meta Ads-Style Guidance Card (below Performance overview) */}
+          <section className="flex flex-col justify-between gap-4 overflow-hidden rounded-xl border border-[#DDDFE2] bg-white p-5 sm:flex-row sm:items-center dark:border-[#272727] dark:bg-[#181818]">
+            <div className="max-w-lg space-y-2">
+              <div className="inline-flex items-center gap-2 rounded-full bg-[#E7F3FF] px-3 py-1 text-[11px] font-bold text-[#0866FF] dark:bg-[#1D2D44] dark:text-[#60A5FA]">
+                Quick Start Guide
+              </div>
+              <h2 className="text-base font-extrabold text-[#1C1E21] dark:text-[#F1F1F1]">
+                Grow your learning platform faster
+              </h2>
+              <p className="text-xs leading-relaxed text-[#4B4F56] dark:text-[#AAAAAA]">
+                Create courses, verify teacher accounts, and upload compressed HD videos that auto-publish in the background.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Link
+                  href="/courses"
+                  className="rounded-lg bg-[#0866FF] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
+                >
+                  Manage Courses
+                </Link>
+                <Link
+                  href="/uploads"
+                  className="rounded-lg border border-[#CCD0D5] px-4 py-2 text-xs font-semibold text-[#1C1E21] hover:bg-[#F5F6F7] dark:border-[#3A3B3C] dark:text-[#F1F1F1]"
+                >
+                  Open Uploads
+                </Link>
+              </div>
+            </div>
+            <AdminIllustration
+              variant="overview"
+              className="h-28 w-auto shrink-0 sm:h-32"
+            />
           </section>
 
           {/* Registrations & Active Users Chart + Popular Courses Chart */}
@@ -492,7 +567,23 @@ export default function AdminDashboardPage() {
             </div>
           </section>
         </div>
-      ) : null}
+      ) : (
+        <EmptyState
+          variant="error"
+          icon={<Activity className="h-4 w-4" />}
+          title="Could not load overview data"
+          subtitle="Check your connection or backend status and try refreshing."
+          action={
+            <button
+              type="button"
+              onClick={() => void fetchDashboard()}
+              className="rounded-lg bg-[#0866FF] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
+            >
+              Retry
+            </button>
+          }
+        />
+      )}
     </AdminShell>
   );
 }

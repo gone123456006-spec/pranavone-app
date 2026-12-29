@@ -27,6 +27,15 @@ export interface ILesson extends Document {
   pdfResources: ILessonPdfResource[];
   durationSeconds?: number;
   durationText?: string;
+  fileSizeBytes?: number;
+  originalFileSizeBytes?: number;
+  compressionSavedBytes?: number;
+  compressionPercent?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+  videoBitrateKbps?: number;
+  videoCodec?: string;
+  videoFormat?: string;
   isFreePreview: boolean;
   isPublished: boolean;
   isLiveRecording: boolean;
@@ -65,6 +74,15 @@ const lessonSchema = new Schema<ILesson>(
     ],
     durationSeconds: { type: Number, min: 0 },
     durationText: { type: String, trim: true, maxlength: 40 },
+    fileSizeBytes: { type: Number, min: 0 },
+    originalFileSizeBytes: { type: Number, min: 0 },
+    compressionSavedBytes: { type: Number, min: 0 },
+    compressionPercent: { type: Number, min: 0, max: 100 },
+    videoWidth: { type: Number, min: 0 },
+    videoHeight: { type: Number, min: 0 },
+    videoBitrateKbps: { type: Number, min: 0 },
+    videoCodec: { type: String, trim: true, maxlength: 40 },
+    videoFormat: { type: String, trim: true, maxlength: 40 },
     isFreePreview: { type: Boolean, default: false },
     isPublished: { type: Boolean, default: true },
     isLiveRecording: { type: Boolean, default: false },

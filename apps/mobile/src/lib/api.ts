@@ -1,24 +1,14 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
-import Constants from 'expo-constants';
-import { Platform } from 'react-native';
 import { useAuthStore } from '@/store/auth.store';
+
+export const DEFAULT_API_BASE_URL = 'https://pranavoneapp-api.onrender.com/api/v1';
 
 function resolveApiUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL;
   }
 
-  const hostUri = Constants.expoConfig?.hostUri;
-  if (hostUri) {
-    const host = hostUri.split(':')[0];
-    if (host) {
-      return `http://${host}:5001/api/v1`;
-    }
-  }
-
-  return Platform.OS === 'android'
-    ? 'http://10.0.2.2:5001/api/v1'
-    : 'http://localhost:5001/api/v1';
+  return DEFAULT_API_BASE_URL;
 }
 
 export const API_BASE_URL = resolveApiUrl();
@@ -40,6 +30,7 @@ let failedQueue: Array<{
   resolve: (token: string) => void;
   reject: (err: unknown) => void;
 }> = [];
+let refreshPromise: Promise<string | null> | null = null;
 
 function processQueue(error: unknown, token: string | null): void {
   for (const item of failedQueue) {
@@ -50,6 +41,46 @@ function processQueue(error: unknown, token: string | null): void {
     }
   }
   failedQueue = [];
+}
+
+/**
+ * Single-flight automatic token renewal using the persistent non-expiring refresh token.
+ * STRICT RULE: Never clears session or logs the user out on any error.
+ */
+export async function silentRefreshMobileTokens(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+
+  const refreshToken = useAuthStore.getState().refreshToken;
+  if (!refreshToken) return null;
+
+  isRefreshing = true;
+  refreshPromise = (async () => {
+    try {
+      const res = await axios.post(
+        `${API_BASE_URL}/auth/refresh`,
+        { refreshToken },
+        { timeout: 15000 },
+      );
+      const { accessToken: nextAccess, refreshToken: nextRefresh } = res.data
+        .data as {
+        accessToken: string;
+        refreshToken: string;
+      };
+      await useAuthStore.getState().setTokens(nextAccess, nextRefresh);
+      processQueue(null, nextAccess);
+      return nextAccess;
+    } catch (refreshError) {
+      processQueue(refreshError, null);
+      // STRICT RULE: Never clearSession() automatically on refresh failures,
+      // offline state, 401/403, 5xx, or server restarts.
+      return null;
+    } finally {
+      isRefreshing = false;
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
 }
 
 api.interceptors.request.use((config) => {
@@ -68,8 +99,10 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (originalRequest.url?.includes('/auth/refresh')) {
-      await useAuthStore.getState().clearSession();
+    if (
+      originalRequest.url?.includes('/auth/refresh') ||
+      originalRequest.url?.includes('/auth/logout')
+    ) {
       return Promise.reject(error);
     }
 
@@ -83,35 +116,13 @@ api.interceptors.response.use(
     }
 
     originalRequest._retry = true;
-    isRefreshing = true;
-
-    try {
-      const refreshToken = useAuthStore.getState().refreshToken;
-      if (!refreshToken) {
-        throw new Error('No refresh token available');
-      }
-
-      const res = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-        refreshToken,
-      });
-
-      const { accessToken: nextAccess, refreshToken: nextRefresh } = res.data
-        .data as {
-        accessToken: string;
-        refreshToken: string;
-      };
-
-      await useAuthStore.getState().setTokens(nextAccess, nextRefresh);
-      processQueue(null, nextAccess);
-
-      originalRequest.headers.Authorization = `Bearer ${nextAccess}`;
+    const renewedToken = await silentRefreshMobileTokens();
+    if (renewedToken) {
+      originalRequest.headers.Authorization = `Bearer ${renewedToken}`;
       return api(originalRequest);
-    } catch (refreshError) {
-      processQueue(refreshError, null);
-      await useAuthStore.getState().clearSession();
-      return Promise.reject(refreshError);
-    } finally {
-      isRefreshing = false;
     }
+
+    // Never auto-logout: reject only this request so caller handles gracefully.
+    return Promise.reject(error);
   },
 );

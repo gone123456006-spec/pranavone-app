@@ -7,6 +7,7 @@ import {
   deviceHeartbeatHandler,
   enrollFreeCourseHandler,
   fcmTokenSchema,
+  getCourseMediaBundleHandler,
   getLessonMediaHandler,
   getPublicAppConfigHandler,
   heartbeatSchema,
@@ -35,6 +36,11 @@ catalogRouter.post(
   '/courses/:courseId/enroll',
   requireAuth,
   enrollFreeCourseHandler,
+);
+catalogRouter.get(
+  '/courses/:courseId/media',
+  requireAuth,
+  getCourseMediaBundleHandler,
 );
 catalogRouter.get(
   '/courses/:courseId/lessons/:lessonId/media',

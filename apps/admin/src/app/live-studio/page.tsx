@@ -131,7 +131,7 @@ export default function LiveStudioPage() {
 
     const token =
       typeof window !== 'undefined'
-        ? window.sessionStorage.getItem('pranavone_admin_token') ?? ''
+        ? window.localStorage.getItem('pranavone_admin_token') ?? ''
         : '';
 
     const socket = io(resolveSocketBaseUrl(), {

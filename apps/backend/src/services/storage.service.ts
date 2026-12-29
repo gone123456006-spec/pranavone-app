@@ -101,7 +101,7 @@ export function extractMediaKey(urlOrKey?: string): string | null {
   const markers = ['/api/v1/media/public/', '/uploads/'];
   for (const marker of markers) {
     const idx = value.indexOf(marker);
-    if (idx >= 0 && value.startsWith(resolvePublicBaseUrl())) {
+    if (idx >= 0) {
       return decodeURIComponent(value.slice(idx + marker.length).split('?')[0] ?? '');
     }
   }
@@ -128,7 +128,7 @@ export async function createPresignedUpload(params: {
       .getSignedUrl({
         version: 'v4',
         action: 'write',
-        expires: Date.now() + 15 * 60 * 1000,
+        expires: Date.now() + 60 * 60 * 1000,
         contentType: params.contentType,
       });
     return { mode: 'firebase', uploadUrl, fileKey, publicUrl };
@@ -179,9 +179,27 @@ function mediaSecret(): string {
   return `${env.JWT_ACCESS_SECRET ?? 'dev-only-access-secret-change-in-env'}:media`;
 }
 
+interface SignedUrlCacheEntry {
+  url: string;
+  expiresAt: Date;
+  cacheUntilMs: number;
+}
+
+const signedReadUrlCache = new Map<string, SignedUrlCacheEntry>();
+
+function pruneSignedUrlCache(): void {
+  if (signedReadUrlCache.size < 400) return;
+  const now = Date.now();
+  for (const [k, v] of signedReadUrlCache.entries()) {
+    if (now >= v.cacheUntilMs) {
+      signedReadUrlCache.delete(k);
+    }
+  }
+}
+
 /**
  * Short-lived read URL for a private object.
- * Firebase: V4 signed GCS URL (supports HTTP range for video seeking).
+ * Firebase: V4 signed GCS URL (cached up to 15m so ExoPlayer disk cache stays warm).
  * Local dev: signed backend stream URL bound to the requesting user.
  */
 export async function getSignedReadUrl(
@@ -191,13 +209,27 @@ export async function getSignedReadUrl(
 ): Promise<{ url: string; expiresAt: Date }> {
   assertStorageAvailable();
   const key = normalizeMediaKey(rawKey);
-  const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+  const now = Date.now();
+  const expiresAt = new Date(now + ttlSeconds * 1000);
 
   if (isFirebaseStorageEnabled()) {
+    const cacheKey = `${key}:${ttlSeconds}`;
+    const cached = signedReadUrlCache.get(cacheKey);
+    if (cached && now < cached.cacheUntilMs) {
+      return { url: cached.url, expiresAt: cached.expiresAt };
+    }
+
     const [url] = await bucket().file(key).getSignedUrl({
       version: 'v4',
       action: 'read',
       expires: expiresAt,
+    });
+    const reuseWindowMs = Math.min(ttlSeconds * 500, 45 * 60 * 1000);
+    pruneSignedUrlCache();
+    signedReadUrlCache.set(cacheKey, {
+      url,
+      expiresAt,
+      cacheUntilMs: now + Math.max(30_000, reuseWindowMs),
     });
     return { url, expiresAt };
   }
@@ -243,5 +275,161 @@ export async function deleteMediaObject(rawKey?: string): Promise<void> {
     await fs.rm(resolveLocalMediaPath(safeKey), { force: true });
   } catch {
     // Deletion is best-effort; DB references are already removed.
+  }
+}
+
+function buildStagingChunkKey(stagingPrefix: string, chunkIndex: number): string {
+  const safePrefix = stagingPrefix.replace(/[^a-zA-Z0-9/_-]/g, '_').replace(/^\/+|\/+$/g, '');
+  return `${safePrefix}/part_${String(chunkIndex).padStart(6, '0')}`;
+}
+
+export async function saveStagingChunkBuffer(params: {
+  stagingPrefix: string;
+  chunkIndex: number;
+  buffer: Buffer;
+}): Promise<string> {
+  assertStorageAvailable();
+  const key = buildStagingChunkKey(params.stagingPrefix, params.chunkIndex);
+
+  if (isFirebaseStorageEnabled()) {
+    await bucket().file(key).save(params.buffer, {
+      resumable: false,
+      contentType: 'application/octet-stream',
+    });
+    return key;
+  }
+
+  const fullPath = path.resolve(LOCAL_UPLOADS_ROOT, key);
+  await fs.mkdir(path.dirname(fullPath), { recursive: true });
+  await fs.writeFile(fullPath, params.buffer);
+  return key;
+}
+
+export async function listStagingChunkIndices(stagingPrefix: string): Promise<number[]> {
+  assertStorageAvailable();
+  const safePrefix = stagingPrefix.replace(/[^a-zA-Z0-9/_-]/g, '_').replace(/^\/+|\/+$/g, '');
+  const prefixWithSlash = `${safePrefix}/part_`;
+
+  if (isFirebaseStorageEnabled()) {
+    const [files] = await bucket().getFiles({ prefix: prefixWithSlash });
+    const indices: number[] = [];
+    for (const f of files) {
+      const match = f.name.match(/part_(\d+)$/);
+      if (match?.[1]) {
+        const idx = Number.parseInt(match[1], 10);
+        if (Number.isInteger(idx) && idx >= 0) indices.push(idx);
+      }
+    }
+    return indices.sort((a, b) => a - b);
+  }
+
+  const dirPath = path.resolve(LOCAL_UPLOADS_ROOT, safePrefix);
+  try {
+    const entries = await fs.readdir(dirPath);
+    const indices: number[] = [];
+    for (const entry of entries) {
+      const match = entry.match(/^part_(\d+)$/);
+      if (match?.[1]) {
+        const idx = Number.parseInt(match[1], 10);
+        if (Number.isInteger(idx) && idx >= 0) indices.push(idx);
+      }
+    }
+    return indices.sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+
+export async function composeStagingChunksToVideo(params: {
+  stagingPrefix: string;
+  totalChunks: number;
+  fileName: string;
+  contentType: string;
+}): Promise<{ fileKey: string; sizeBytes: number }> {
+  assertStorageAvailable();
+  const finalKey = buildFileKey('videos', params.fileName);
+
+  if (isFirebaseStorageEnabled()) {
+    const gcsBucket = bucket();
+    let currentSources = Array.from({ length: params.totalChunks }, (_, i) =>
+      gcsBucket.file(buildStagingChunkKey(params.stagingPrefix, i)),
+    );
+
+    if (currentSources.length === 0) {
+      throw new AppError('No uploaded video chunks found.', 400, 'NO_CHUNKS');
+    }
+
+    if (currentSources.length === 1) {
+      const destFile = gcsBucket.file(finalKey);
+      await currentSources[0]!.copy(destFile);
+    } else {
+      let pass = 0;
+      while (currentSources.length > 32) {
+        const nextLevel = [];
+        for (let i = 0; i < currentSources.length; i += 32) {
+          const slice = currentSources.slice(i, i + 32);
+          if (slice.length === 1) {
+            nextLevel.push(slice[0]!);
+          } else {
+            const tmpKey = `${params.stagingPrefix}/compose_p${pass}_${nextLevel.length}`;
+            const tmpFile = gcsBucket.file(tmpKey);
+            await gcsBucket.combine(slice, tmpFile);
+            nextLevel.push(tmpFile);
+          }
+        }
+        currentSources = nextLevel;
+        pass += 1;
+      }
+
+      const destFile = gcsBucket.file(finalKey);
+      await gcsBucket.combine(currentSources, destFile);
+    }
+
+    const destFile = gcsBucket.file(finalKey);
+    await destFile.setMetadata({
+      contentType: params.contentType || 'video/mp4',
+      cacheControl: 'private, max-age=31536000, immutable',
+    });
+    const [meta] = await destFile.getMetadata();
+    const sizeBytes = Number(meta.size ?? 0);
+    return { fileKey: finalKey, sizeBytes };
+  }
+
+  const destPath = path.resolve(LOCAL_UPLOADS_ROOT, finalKey);
+  await fs.mkdir(path.dirname(destPath), { recursive: true });
+  const fh = await fs.open(destPath, 'w');
+  let totalSize = 0;
+  try {
+    for (let i = 0; i < params.totalChunks; i += 1) {
+      const partPath = path.resolve(
+        LOCAL_UPLOADS_ROOT,
+        buildStagingChunkKey(params.stagingPrefix, i),
+      );
+      const buf = await fs.readFile(partPath);
+      await fh.write(buf);
+      totalSize += buf.byteLength;
+    }
+  } finally {
+    await fh.close();
+  }
+  return { fileKey: finalKey, sizeBytes: totalSize };
+}
+
+export async function cleanupStagingPrefix(stagingPrefix: string): Promise<void> {
+  const safePrefix = stagingPrefix.replace(/[^a-zA-Z0-9/_-]/g, '_').replace(/^\/+|\/+$/g, '');
+  if (!safePrefix) return;
+
+  try {
+    if (isFirebaseStorageEnabled()) {
+      const [files] = await bucket().getFiles({ prefix: `${safePrefix}/` });
+      await Promise.all(
+        files.map((f) => f.delete({ ignoreNotFound: true }).catch(() => {})),
+      );
+      return;
+    }
+    const dirPath = path.resolve(LOCAL_UPLOADS_ROOT, safePrefix);
+    await fs.rm(dirPath, { recursive: true, force: true });
+  } catch {
+    // Cleanup is best-effort and never blocks job completion.
   }
 }

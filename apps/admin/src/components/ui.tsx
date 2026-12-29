@@ -7,7 +7,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import {
+  AdminIllustration,
+  type AdminIllustrationVariant,
+} from '@/components/illustrations';
 import { useAdminStore } from '@/store/admin.store';
 
 export interface CourseCardPreviewProps {
@@ -312,26 +316,133 @@ export function SkeletonGrid({ count = 4 }: { count?: number }) {
   );
 }
 
+export function MetaInfoBanner({
+  title,
+  description,
+  actionLabel,
+  onAction,
+  dismissible = true,
+}: {
+  title?: string;
+  description: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  dismissible?: boolean;
+}) {
+  const [hidden, setHidden] = useState(false);
+  if (hidden) return null;
+  return (
+    <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-[#D8E5F8] bg-[#F4F8FE] px-4 py-3 text-xs dark:border-[#1E3A5F] dark:bg-[#132033]">
+      <div className="flex items-start gap-2.5">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#0866FF] dark:text-[#60A5FA]" />
+        <div className="space-y-0.5">
+          {title ? (
+            <p className="font-bold text-[#1C1E21] dark:text-[#F1F1F1]">{title}</p>
+          ) : null}
+          <p className="leading-relaxed text-[#4B4F56] dark:text-[#CBD5E1]">
+            {description}
+          </p>
+          {actionLabel && onAction ? (
+            <button
+              type="button"
+              onClick={onAction}
+              className="mt-1 inline-block font-semibold text-[#0866FF] hover:underline dark:text-[#60A5FA]"
+            >
+              {actionLabel}
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {dismissible ? (
+        <button
+          type="button"
+          onClick={() => setHidden(true)}
+          className="shrink-0 rounded-md p-1 text-[#65676B] hover:bg-black/5 dark:text-[#AAAAAA]"
+          aria-label="Dismiss notice"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function MetaWelcomeCard({
+  title,
+  subtitle,
+  bullets,
+  primaryAction,
+  secondaryAction,
+  variant = 'welcome',
+}: {
+  title: string;
+  subtitle: string;
+  bullets: Array<{ icon: ReactNode; text: string }>;
+  primaryAction?: ReactNode;
+  secondaryAction?: ReactNode;
+  variant?: AdminIllustrationVariant;
+}) {
+  return (
+    <div className="grid overflow-hidden rounded-2xl border border-[#DDDFE2] bg-white lg:grid-cols-12 dark:border-[#272727] dark:bg-[#181818]">
+      <div className="flex flex-col justify-center gap-4 p-6 sm:p-8 lg:col-span-6">
+        <div>
+          <h3 className="text-xl font-extrabold tracking-tight text-[#1C1E21] dark:text-[#F1F1F1]">
+            {title}
+          </h3>
+          <p className="mt-1.5 text-sm leading-relaxed text-[#4B4F56] dark:text-[#AAAAAA]">
+            {subtitle}
+          </p>
+        </div>
+        <ul className="space-y-3">
+          {bullets.map((b, idx) => (
+            <li
+              key={idx}
+              className="flex items-start gap-3 text-xs font-medium text-[#1C1E21] dark:text-[#E5E7EB]"
+            >
+              <span className="mt-0.5 shrink-0 text-[#4B4F56] dark:text-[#9CA3AF]">
+                {b.icon}
+              </span>
+              <span className="leading-relaxed">{b.text}</span>
+            </li>
+          ))}
+        </ul>
+        {primaryAction || secondaryAction ? (
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            {primaryAction}
+            {secondaryAction}
+          </div>
+        ) : null}
+      </div>
+      <div className="flex items-center justify-center bg-[#F2E2D0]/60 p-4 lg:col-span-6 dark:bg-[#1F242D]">
+        <AdminIllustration variant={variant} className="h-auto w-full max-w-md" />
+      </div>
+    </div>
+  );
+}
+
 export function EmptyState({
   icon,
   title,
   subtitle,
   action,
+  variant = 'courses',
 }: {
   icon: ReactNode;
   title: string;
   subtitle: string;
   action?: ReactNode;
+  variant?: AdminIllustrationVariant;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D1D5DB] bg-white px-6 py-12 text-center dark:border-[#272727] dark:bg-[#181818]">
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#F3F4F6] text-[#111827] dark:bg-[#272727] dark:text-[#F1F1F1]">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-[#DDDFE2] bg-white px-6 py-10 text-center dark:border-[#272727] dark:bg-[#181818]">
+      <AdminIllustration variant={variant} className="mb-3 h-36 w-auto" />
+      <div className="mb-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#E7F3FF] text-[#0866FF] dark:bg-[#1D2D44] dark:text-[#60A5FA]">
         {icon}
       </div>
-      <h4 className="text-sm font-bold text-[#111827] dark:text-[#F1F1F1]">
+      <h4 className="text-sm font-bold text-[#1C1E21] dark:text-[#F1F1F1]">
         {title}
       </h4>
-      <p className="mt-1 max-w-sm text-xs text-[#6B7280] dark:text-[#AAAAAA]">
+      <p className="mt-1 max-w-sm text-xs leading-relaxed text-[#65676B] dark:text-[#AAAAAA]">
         {subtitle}
       </p>
       {action ? <div className="mt-4">{action}</div> : null}

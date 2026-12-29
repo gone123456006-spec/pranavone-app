@@ -11,6 +11,7 @@ import { AppError } from '../middleware/error.middleware';
 import {
   Chapter,
   Course,
+  Enrollment,
   Lesson,
   Notification,
   NotificationCampaign,
@@ -34,7 +35,13 @@ import {
   type MediaFolder,
   uploadBufferToObjectStore,
 } from '../services/storage.service';
-import { emitLiveEnded } from '../sockets';
+import {
+  emitCatalogUpdated,
+  emitCourseDeleted,
+  emitLessonDeleted,
+  emitLiveEnded,
+} from '../sockets';
+import { publicCatalogCache } from '../utils/cache';
 
 function slugify(title: string): string {
   return `${title
@@ -364,23 +371,26 @@ export async function deleteCourseHandler(
   if (isMongoConnected()) {
     const [course, lessons] = await Promise.all([
       Course.findByIdAndDelete(id).lean(),
-      Lesson.find({ courseId: id }).select('videoKey videoUrl thumbnailKey pdfResources').lean(),
+      Lesson.find({ courseId: id })
+        .select('videoKey videoUrl thumbnailKey thumbnailUrl pdfResources')
+        .lean(),
     ]);
     await Promise.all([
       Subject.deleteMany({ courseId: id }),
       Chapter.deleteMany({ courseId: id }),
       Lesson.deleteMany({ courseId: id }),
-      deleteMediaObject(course?.thumbnailKey ?? course?.thumbnailUrl),
+      Enrollment.deleteMany({ courseId: id }),
+      deleteMediaObject(course?.thumbnailKey || course?.thumbnailUrl),
       ...lessons.flatMap((l) => [
-        deleteMediaObject(l.videoKey ?? l.videoUrl),
-        deleteMediaObject(l.thumbnailKey),
-        ...(l.pdfResources ?? []).map((p) => deleteMediaObject(p.fileKey ?? p.fileUrl)),
+        deleteMediaObject(l.videoKey || l.videoUrl),
+        deleteMediaObject(l.thumbnailKey || l.thumbnailUrl),
+        ...(l.pdfResources ?? []).map((p) => deleteMediaObject(p.fileKey || p.fileUrl)),
       ]),
     ]);
   } else {
     const devCourse = devAuthStore.courses.get(id);
     devAuthStore.courses.delete(id);
-    void deleteMediaObject(devCourse?.thumbnailKey ?? devCourse?.thumbnailUrl);
+    void deleteMediaObject(devCourse?.thumbnailKey || devCourse?.thumbnailUrl);
     for (const [sid, s] of devAuthStore.sections) {
       if (s.courseId === id) devAuthStore.sections.delete(sid);
     }
@@ -389,15 +399,17 @@ export async function deleteCourseHandler(
     }
     for (const [lid, l] of devAuthStore.lessons) {
       if (l.courseId === id) {
-        void deleteMediaObject(l.videoKey ?? l.videoUrl);
-        void deleteMediaObject(l.thumbnailKey);
-        l.pdfResources.forEach((p) => void deleteMediaObject(p.fileKey ?? p.fileUrl));
+        void deleteMediaObject(l.videoKey || l.videoUrl);
+        void deleteMediaObject(l.thumbnailKey || l.thumbnailUrl);
+        l.pdfResources.forEach((p) => void deleteMediaObject(p.fileKey || p.fileUrl));
         devAuthStore.lessons.delete(lid);
       }
     }
   }
 
   await recordAdminAudit(req, 'DELETE_COURSE', 'course', id);
+  publicCatalogCache.clear();
+  emitCourseDeleted(id);
   res.status(200).json({ success: true });
 }
 
@@ -612,13 +624,25 @@ export async function deleteSectionHandler(
   res: Response,
 ): Promise<void> {
   const id = String(req.params.id ?? '');
+  const removedLessons: Array<{ courseId: string; lessonId: string }> = [];
   if (isMongoConnected()) {
     const existing = await Subject.findById(id).select('courseId').lean();
     if (existing) await assertCourseOwnership(req, String(existing.courseId));
+    const lessons = await Lesson.find({ subjectId: id })
+      .select('courseId videoKey videoUrl thumbnailKey thumbnailUrl pdfResources')
+      .lean();
+    for (const l of lessons) {
+      removedLessons.push({ courseId: String(l.courseId), lessonId: String(l._id) });
+    }
     await Promise.all([
       Subject.findByIdAndDelete(id),
       Chapter.deleteMany({ subjectId: id }),
       Lesson.deleteMany({ subjectId: id }),
+      ...lessons.flatMap((l) => [
+        deleteMediaObject(l.videoKey || l.videoUrl),
+        deleteMediaObject(l.thumbnailKey || l.thumbnailUrl),
+        ...(l.pdfResources ?? []).map((p) => deleteMediaObject(p.fileKey || p.fileUrl)),
+      ]),
     ]);
   } else {
     const existing = devAuthStore.sections.get(id);
@@ -628,10 +652,21 @@ export async function deleteSectionHandler(
       if (c.subjectId === id) devAuthStore.chapters.delete(cid);
     }
     for (const [lid, l] of devAuthStore.lessons) {
-      if (l.subjectId === id) devAuthStore.lessons.delete(lid);
+      if (l.subjectId === id) {
+        removedLessons.push({ courseId: l.courseId, lessonId: lid });
+        void deleteMediaObject(l.videoKey || l.videoUrl);
+        void deleteMediaObject(l.thumbnailKey || l.thumbnailUrl);
+        l.pdfResources.forEach((p) => void deleteMediaObject(p.fileKey || p.fileUrl));
+        devAuthStore.lessons.delete(lid);
+      }
     }
   }
   await recordAdminAudit(req, 'DELETE_SECTION', 'section', id);
+  publicCatalogCache.clear();
+  for (const item of removedLessons) {
+    emitLessonDeleted(item.courseId, item.lessonId);
+  }
+  emitCatalogUpdated('DELETE_SECTION', id);
   res.status(200).json({ success: true });
 }
 
@@ -688,22 +723,45 @@ export async function deleteChapterHandler(
   res: Response,
 ): Promise<void> {
   const id = String(req.params.id ?? '');
+  const removedLessons: Array<{ courseId: string; lessonId: string }> = [];
   if (isMongoConnected()) {
     const existing = await Chapter.findById(id).select('courseId').lean();
     if (existing) await assertCourseOwnership(req, String(existing.courseId));
+    const lessons = await Lesson.find({ chapterId: id })
+      .select('courseId videoKey videoUrl thumbnailKey thumbnailUrl pdfResources')
+      .lean();
+    for (const l of lessons) {
+      removedLessons.push({ courseId: String(l.courseId), lessonId: String(l._id) });
+    }
     await Promise.all([
       Chapter.findByIdAndDelete(id),
       Lesson.deleteMany({ chapterId: id }),
+      ...lessons.flatMap((l) => [
+        deleteMediaObject(l.videoKey || l.videoUrl),
+        deleteMediaObject(l.thumbnailKey || l.thumbnailUrl),
+        ...(l.pdfResources ?? []).map((p) => deleteMediaObject(p.fileKey || p.fileUrl)),
+      ]),
     ]);
   } else {
     const existing = devAuthStore.chapters.get(id);
     if (existing) await assertCourseOwnership(req, existing.courseId);
     devAuthStore.chapters.delete(id);
     for (const [lid, l] of devAuthStore.lessons) {
-      if (l.chapterId === id) devAuthStore.lessons.delete(lid);
+      if (l.chapterId === id) {
+        removedLessons.push({ courseId: l.courseId, lessonId: lid });
+        void deleteMediaObject(l.videoKey || l.videoUrl);
+        void deleteMediaObject(l.thumbnailKey || l.thumbnailUrl);
+        l.pdfResources.forEach((p) => void deleteMediaObject(p.fileKey || p.fileUrl));
+        devAuthStore.lessons.delete(lid);
+      }
     }
   }
   await recordAdminAudit(req, 'DELETE_CHAPTER', 'chapter', id);
+  publicCatalogCache.clear();
+  for (const item of removedLessons) {
+    emitLessonDeleted(item.courseId, item.lessonId);
+  }
+  emitCatalogUpdated('DELETE_CHAPTER', id);
   res.status(200).json({ success: true });
 }
 
@@ -714,6 +772,15 @@ export const lessonPayloadSchema = z.object({
   description: z.string().trim().max(3000).default(''),
   teacherName: z.string().trim().max(120).default('Pranavone Faculty'),
   durationText: z.string().trim().max(40).default('15:00'),
+  fileSizeBytes: z.number().min(0).optional(),
+  originalFileSizeBytes: z.number().min(0).optional(),
+  compressionSavedBytes: z.number().min(0).optional(),
+  compressionPercent: z.number().min(0).max(100).optional(),
+  videoWidth: z.number().int().min(0).optional(),
+  videoHeight: z.number().int().min(0).optional(),
+  videoBitrateKbps: z.number().min(0).optional(),
+  videoCodec: z.string().trim().max(40).optional(),
+  videoFormat: z.string().trim().max(40).optional(),
   videoKey: z.string().trim().optional(),
   videoUrl: z.string().trim().optional(),
   thumbnailKey: z.string().trim().optional(),
@@ -723,7 +790,7 @@ export const lessonPayloadSchema = z.object({
       z.object({
         title: z.string().trim().min(1).max(160),
         fileKey: z.string().trim().min(1),
-        fileUrl: z.string().trim().min(1),
+        fileUrl: z.string().trim().default(''),
         sizeBytes: z.number().min(0).optional(),
       }),
     )
@@ -806,30 +873,44 @@ export async function deleteLessonHandler(
   res: Response,
 ): Promise<void> {
   const id = String(req.params.id ?? '');
+  let courseId = '';
   if (isMongoConnected()) {
     const existing = await Lesson.findById(id).select('courseId').lean();
-    if (existing) await assertCourseOwnership(req, String(existing.courseId));
+    if (existing) {
+      courseId = String(existing.courseId);
+      await assertCourseOwnership(req, courseId);
+    }
     const removed = await Lesson.findByIdAndDelete(id).lean();
     if (removed) {
+      if (!courseId) courseId = String(removed.courseId);
       await Promise.all([
-        deleteMediaObject(removed.videoKey ?? removed.videoUrl),
-        deleteMediaObject(removed.thumbnailKey),
+        deleteMediaObject(removed.videoKey || removed.videoUrl),
+        deleteMediaObject(removed.thumbnailKey || removed.thumbnailUrl),
         ...(removed.pdfResources ?? []).map((p) =>
-          deleteMediaObject(p.fileKey ?? p.fileUrl),
+          deleteMediaObject(p.fileKey || p.fileUrl),
         ),
       ]);
     }
   } else {
     const removed = devAuthStore.lessons.get(id);
-    if (removed) await assertCourseOwnership(req, removed.courseId);
+    if (removed) {
+      courseId = removed.courseId;
+      await assertCourseOwnership(req, courseId);
+    }
     devAuthStore.lessons.delete(id);
     if (removed) {
-      void deleteMediaObject(removed.videoKey ?? removed.videoUrl);
-      void deleteMediaObject(removed.thumbnailKey);
-      removed.pdfResources.forEach((p) => void deleteMediaObject(p.fileKey ?? p.fileUrl));
+      void deleteMediaObject(removed.videoKey || removed.videoUrl);
+      void deleteMediaObject(removed.thumbnailKey || removed.thumbnailUrl);
+      removed.pdfResources.forEach((p) => void deleteMediaObject(p.fileKey || p.fileUrl));
     }
   }
   await recordAdminAudit(req, 'DELETE_LESSON', 'lesson', id);
+  publicCatalogCache.clear();
+  if (courseId) {
+    emitLessonDeleted(courseId, id);
+  } else {
+    emitCatalogUpdated('DELETE_LESSON', id);
+  }
   res.status(200).json({ success: true });
 }
 

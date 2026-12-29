@@ -17,9 +17,16 @@ import {
 import { useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useCallback, useEffect, useState } from 'react';
 import { AdminShell } from '@/components/admin-shell';
-import { EmptyState, SkeletonGrid } from '@/components/ui';
+import {
+  ConfirmDialog,
+  EmptyState,
+  MetaInfoBanner,
+  SkeletonGrid,
+} from '@/components/ui';
 import { adminApi, getAdminSignedMediaUrl, uploadMediaFile } from '@/lib/api';
+import { formatFileSize, prewarmVideoCompressor } from '@/lib/media-compress';
 import { useAdminStore } from '@/store/admin.store';
+import { useUploadStore } from '@/store/upload.store';
 
 interface PdfResource {
   title: string;
@@ -34,6 +41,15 @@ interface LessonItem {
   description?: string;
   teacherName?: string;
   durationText?: string;
+  fileSizeBytes?: number;
+  originalFileSizeBytes?: number;
+  compressionSavedBytes?: number;
+  compressionPercent?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+  videoBitrateKbps?: number;
+  videoCodec?: string;
+  videoFormat?: string;
   videoKey?: string;
   videoUrl?: string;
   thumbnailKey?: string;
@@ -70,6 +86,7 @@ function CourseContentInner() {
   const searchParams = useSearchParams();
   const admin = useAdminStore((s) => s.admin);
   const pushToast = useAdminStore((s) => s.pushToast);
+  const startCourseVideoUpload = useUploadStore((s) => s.startCourseVideoUpload);
 
   const [courses, setCourses] = useState<CourseOption[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
@@ -105,9 +122,14 @@ function CourseContentInner() {
   const [uploadProgress, setUploadProgress] = useState<string>('');
   const [previewVideo, setPreviewVideo] = useState<LessonItem | null>(null);
   const [previewSignedUrl, setPreviewSignedUrl] = useState<string>('');
+  const [deleteLessonTarget, setDeleteLessonTarget] = useState<LessonItem | null>(
+    null,
+  );
+  const [deleteLessonStep, setDeleteLessonStep] = useState<1 | 2>(1);
 
   useEffect(() => {
     let cancelled = false;
+    setPreviewSignedUrl('');
     if (!previewVideo) {
       return;
     }
@@ -244,31 +266,53 @@ function CourseContentInner() {
       });
     }
     setLessonModal({ open: true, sectionId, chapterId, editingLesson: lesson });
+    prewarmVideoCompressor();
   };
 
-  const handleUploadVideoFile = async (file: File) => {
-    setUploadProgress('Uploading video (0%)...');
-    try {
-      const uploaded = await uploadMediaFile(file, 'videos', (pct) =>
-        setUploadProgress(`Uploading video (${pct}%)...`),
-      );
-      setLessonForm((prev) => ({
-        ...prev,
-        videoKey: uploaded.fileKey,
-        videoUrl: uploaded.publicUrl,
-      }));
+  const handleUploadVideoFile = (file: File) => {
+    if (!lessonModal || !selectedCourseId) return;
+    const activeCourse = courses.find((c) => c.id === selectedCourseId);
+    const resolvedTitle =
+      lessonForm.title.trim() || file.name.replace(/\.[^.]+$/, '');
+    const targetCourseId = selectedCourseId;
+
+    void startCourseVideoUpload({
+      courseId: targetCourseId,
+      courseTitle: activeCourse?.title || 'Course',
+      sectionId: lessonModal.sectionId,
+      chapterId: lessonModal.chapterId,
+      order: lessonForm.order,
+      editingLessonId: lessonModal.editingLesson?.id,
+      title: resolvedTitle,
+      teacherName:
+        lessonForm.teacherName.trim() || activeCourse?.instructorName || 'Faculty',
+      description: lessonForm.description.trim(),
+      videoFile: file,
+      thumbnailKey: lessonForm.thumbnailKey || undefined,
+      thumbnailUrl: lessonForm.thumbnailUrl || undefined,
+      existingPdfs: lessonForm.pdfResources,
+      isPublished: lessonForm.isPublished,
+      startMinimized: true,
+      onComplete: () => {
+        void fetchHierarchy(targetCourseId);
+      },
+    }).catch((err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Could not start upload.');
       pushToast({
-        title: 'Video uploaded to object storage',
-        description: file.name,
-      });
-    } catch {
-      pushToast({
-        title: 'Video upload failed',
+        title: 'Could not start upload',
+        description: msg,
         variant: 'error',
       });
-    } finally {
-      setUploadProgress('');
-    }
+    });
+
+    setLessonModal(null);
+    pushToast({
+      title: 'Uploading video',
+      description: 'Running in the background. You can continue working.',
+    });
   };
 
   const handleUploadLessonThumb = async (file: File) => {
@@ -280,7 +324,13 @@ function CourseContentInner() {
         thumbnailKey: uploaded.fileKey,
         thumbnailUrl: uploaded.publicUrl,
       }));
-      pushToast({ title: 'Lesson thumbnail uploaded' });
+      pushToast({
+        title: 'Lesson thumbnail uploaded',
+        description:
+          uploaded.savedPercent > 0
+            ? `${formatFileSize(uploaded.originalSizeBytes)} → ${formatFileSize(uploaded.sizeBytes)} (${uploaded.savedPercent}% smaller)`
+            : `${file.name} (${formatFileSize(uploaded.sizeBytes)})`,
+      });
     } finally {
       setUploadProgress('');
     }
@@ -295,7 +345,7 @@ function CourseContentInner() {
         added.push({
           title: f.name,
           fileKey: uploaded.fileKey,
-          fileUrl: uploaded.publicUrl,
+          fileUrl: uploaded.publicUrl || uploaded.fileKey,
           sizeBytes: uploaded.sizeBytes,
         });
       }
@@ -321,23 +371,39 @@ function CourseContentInner() {
       courseId: selectedCourseId,
       subjectId: lessonModal.sectionId,
       ...lessonForm,
+      pdfResources: lessonForm.pdfResources.map((pdf) => ({
+        ...pdf,
+        fileUrl: pdf.fileUrl?.trim() || pdf.fileKey,
+      })),
     };
 
-    if (lessonModal.editingLesson) {
-      await adminApi.patch(
-        `/admin/lessons/${lessonModal.editingLesson.id}`,
-        payload,
-      );
-      pushToast({ title: 'Video lesson updated' });
-    } else {
-      await adminApi.post(
-        `/admin/chapters/${lessonModal.chapterId}/lessons`,
-        payload,
-      );
-      pushToast({ title: 'Video lesson added to chapter' });
+    try {
+      if (lessonModal.editingLesson) {
+        await adminApi.patch(
+          `/admin/lessons/${lessonModal.editingLesson.id}`,
+          payload,
+        );
+        pushToast({ title: 'Video lesson updated' });
+      } else {
+        await adminApi.post(
+          `/admin/chapters/${lessonModal.chapterId}/lessons`,
+          payload,
+        );
+        pushToast({ title: 'Video lesson added to chapter' });
+      }
+      setLessonModal(null);
+      void fetchHierarchy(selectedCourseId);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ??
+        (err instanceof Error ? err.message : 'Could not save video lesson.');
+      pushToast({
+        title: 'Could not save lesson',
+        description: msg,
+        variant: 'error',
+      });
     }
-    setLessonModal(null);
-    void fetchHierarchy(selectedCourseId);
   };
 
   const handleDeleteLesson = async (lessonId: string) => {
@@ -378,16 +444,16 @@ function CourseContentInner() {
       title="Course Content Builder"
       subtitle="Structured hierarchy: Course → Section → Chapter → Video Lesson → PDF Resources"
     >
-      {/* Course Picker + New Section Form */}
-      <div className="mb-6 grid gap-4 rounded-2xl border border-[#E5E7EB] bg-white p-4 lg:grid-cols-2 dark:border-[#272727] dark:bg-[#181818]">
+      {/* Compact Meta Ads Course Picker + New Section Bar */}
+      <div className="mb-3 grid gap-3 rounded-lg border border-[#DDDFE2] bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] lg:grid-cols-2 dark:border-[#272727] dark:bg-[#181818]">
         <div>
-          <label className="mb-1.5 block text-xs font-bold text-[#6B7280]">
-            SELECT COURSE TO MANAGE
+          <label className="mb-1 block text-[11px] font-semibold text-[#65676B]">
+            Course
           </label>
           <select
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}
-            className="w-full rounded-full border border-[#E5E7EB] bg-[#F3F4F6] px-4 py-2.5 text-xs font-bold outline-none dark:border-[#272727] dark:bg-[#272727]"
+            className="w-full rounded-md border border-[#CCD0D5] bg-white px-3 py-1.5 text-xs font-semibold outline-none dark:border-[#2F2F2F] dark:bg-[#242526]"
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -399,20 +465,20 @@ function CourseContentInner() {
 
         <form onSubmit={(e) => void handleAddSection(e)} className="flex items-end gap-2">
           <div className="flex-1">
-            <label className="mb-1.5 block text-xs font-bold text-[#6B7280]">
-              ADD NEW SECTION
+            <label className="mb-1 block text-[11px] font-semibold text-[#65676B]">
+              New section
             </label>
             <input
               type="text"
               value={newSectionTitle}
               onChange={(e) => setNewSectionTitle(e.target.value)}
-              placeholder="e.g. Section 2: Electrostatics & Current Electricity"
-              className="w-full rounded-full border border-[#E5E7EB] bg-transparent px-4 py-2.5 text-xs outline-none focus:border-black dark:border-[#272727]"
+              placeholder="e.g. Section 2: Electrostatics"
+              className="w-full rounded-md border border-[#CCD0D5] bg-transparent px-3 py-1.5 text-xs outline-none dark:border-[#2F2F2F]"
             />
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 rounded-full bg-black px-4 py-2.5 text-xs font-bold text-white dark:bg-white dark:text-black"
+            className="inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-md bg-[#0A7B5C] px-3.5 text-xs font-semibold text-white hover:opacity-95"
           >
             <FolderPlus className="h-3.5 w-3.5" />
             Add Section
@@ -420,10 +486,16 @@ function CourseContentInner() {
         </form>
       </div>
 
+      <MetaInfoBanner
+        title="How Course Content Works"
+        description="Add a Section → create a Chapter → click Add Video Lesson to upload videos and attach PDFs. Uploads continue in the background like YouTube."
+      />
+
       {loading ? (
         <SkeletonGrid count={3} />
       ) : sections.length === 0 ? (
         <EmptyState
+          variant="content"
           icon={<Video className="h-5 w-5" />}
           title="No sections created in this course yet"
           subtitle="Add a Section above, then create Chapters, upload Video Lectures, and attach DPP/Notes PDFs."
@@ -458,14 +530,16 @@ function CourseContentInner() {
                 {sec.chapters.map((ch, cIdx) => (
                   <div
                     key={ch.id}
-                    className="rounded-2xl border border-[#E5E7EB] p-4 dark:border-[#272727]"
+                    className="overflow-hidden rounded-xl border border-[#DDDFE2] bg-white dark:border-[#272727] dark:bg-[#181818]"
                   >
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EBEDF0] bg-[#FAFBFD] px-4 py-3 dark:border-[#272727] dark:bg-[#202124]">
                       <div>
-                        <span className="text-[11px] font-bold text-[#6B7280]">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#65676B] dark:text-[#9CA3AF]">
                           Chapter {cIdx + 1}
                         </span>
-                        <h4 className="text-xs font-extrabold">{ch.title}</h4>
+                        <h4 className="text-sm font-bold text-[#1C1E21] dark:text-[#F1F1F1]">
+                          {ch.title}
+                        </h4>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -473,7 +547,7 @@ function CourseContentInner() {
                           onClick={() =>
                             openLessonCreator(sec.id, ch.id, ch.lessons.length)
                           }
-                          className="inline-flex items-center gap-1 rounded-full bg-black px-3.5 py-1.5 text-[11px] font-bold text-white dark:bg-white dark:text-black"
+                          className="inline-flex items-center gap-1.5 rounded-full bg-black px-3.5 py-1.5 text-[11px] font-bold text-white hover:opacity-90 dark:bg-white dark:text-black"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           Add Video Lesson
@@ -481,132 +555,172 @@ function CourseContentInner() {
                         <button
                           type="button"
                           onClick={() => void handleDeleteChapter(ch.id)}
-                          className="rounded-full p-1.5 text-[#DC2626] hover:bg-[#FEE2E2]/60"
+                          className="rounded-lg p-1.5 text-[#DC2626] hover:bg-[#FEE2E2]/60"
+                          title="Delete Chapter"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
 
-                    {/* Lessons Table */}
+                    {/* Well-Arranged Lessons Table */}
                     {ch.lessons.length === 0 ? (
-                      <p className="py-3 text-xs text-[#6B7280]">
-                        No video lessons in this chapter yet.
+                      <p className="px-4 py-6 text-center text-xs text-[#65676B] dark:text-[#AAAAAA]">
+                        No video lessons in this chapter yet. Click &ldquo;Add Video Lesson&rdquo; to upload one.
                       </p>
                     ) : (
-                      <div className="divide-y divide-[#E5E7EB] dark:divide-[#272727]">
-                        {ch.lessons.map((lesson, lIdx) => (
-                          <div
-                            key={lesson.id}
-                            className="flex flex-wrap items-center justify-between gap-3 py-3"
-                          >
-                            <div className="flex min-w-0 items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => setPreviewVideo(lesson)}
-                                className="flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#111827] text-white"
-                                title="Preview Video"
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[700px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[#EBEDF0] bg-[#F5F6F7]/70 text-[11px] font-bold uppercase tracking-wide text-[#65676B] dark:border-[#272727] dark:bg-[#1E1F22] dark:text-[#9CA3AF]">
+                              <th className="w-10 px-4 py-2.5 text-center">#</th>
+                              <th className="px-3 py-2.5">Video Lesson</th>
+                              <th className="w-24 px-3 py-2.5">Duration</th>
+                              <th className="px-3 py-2.5">PDF / Notes</th>
+                              <th className="w-28 px-3 py-2.5">Status</th>
+                              <th className="w-36 px-4 py-2.5 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EBEDF0] dark:divide-[#272727]">
+                            {ch.lessons.map((lesson, lIdx) => (
+                              <tr
+                                key={lesson.id}
+                                className="transition-colors hover:bg-[#F7F9FC] dark:hover:bg-[#202124]"
                               >
-                                <Play className="h-4 w-4 fill-current" />
-                              </button>
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-bold">
-                                  {lIdx + 1}. {lesson.title}
-                                </p>
-                                <p className="text-[11px] text-[#6B7280]">
-                                  {lesson.teacherName || 'Faculty'} ·{' '}
-                                  {lesson.durationText || '15:00'} ·{' '}
-                                  {lesson.pdfResources?.length ?? 0} PDF(s)
-                                </p>
-                                {lesson.pdfResources?.length > 0 ? (
-                                  <div className="mt-1 flex flex-wrap gap-1.5">
-                                    {lesson.pdfResources.map((pdf, pIdx) => (
-                                      <a
-                                        key={pIdx}
-                                        href={pdf.fileUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="inline-flex items-center gap-1 rounded-full bg-[#E8F1FA] px-2.5 py-0.5 text-[10.5px] font-bold text-[#0A66C2] hover:underline dark:bg-[#1D2A38] dark:text-[#3EA6FF]"
-                                      >
-                                        <FileText className="h-3 w-3" />
-                                        {pdf.title}
-                                      </a>
-                                    ))}
+                                <td className="px-4 py-3 text-center font-semibold text-[#65676B] dark:text-[#AAAAAA]">
+                                  {lIdx + 1}
+                                </td>
+                                <td className="px-3 py-3">
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewVideo(lesson)}
+                                      className="relative flex aspect-video w-20 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#18181B] text-white"
+                                      title="Preview Video"
+                                    >
+                                      {lesson.thumbnailUrl ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                          src={lesson.thumbnailUrl}
+                                          alt={lesson.title}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <Play className="h-4 w-4 fill-current" />
+                                      )}
+                                    </button>
+                                    <div className="min-w-0">
+                                      <p className="truncate font-bold text-[#1C1E21] dark:text-[#F1F1F1]">
+                                        {lesson.title}
+                                      </p>
+                                      <p className="truncate text-[11px] text-[#65676B] dark:text-[#AAAAAA]">
+                                        {lesson.teacherName || 'Faculty'}
+                                      </p>
+                                    </div>
                                   </div>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleToggleLessonPublish(lesson)
-                                }
-                                className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
-                                  lesson.isPublished
-                                    ? 'bg-[#ECFDF5] text-[#057642]'
-                                    : 'bg-[#F3F4F6] text-[#6B7280]'
-                                }`}
-                              >
-                                {lesson.isPublished ? 'Published' : 'Unpublished'}
-                              </button>
-
-                              <button
-                                type="button"
-                                disabled={lIdx === 0}
-                                onClick={() =>
-                                  void handleReorderLesson(ch, lIdx, -1)
-                                }
-                                className="rounded-full p-1 text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-30"
-                                title="Move Up"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={lIdx === ch.lessons.length - 1}
-                                onClick={() =>
-                                  void handleReorderLesson(ch, lIdx, 1)
-                                }
-                                className="rounded-full p-1 text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-30"
-                                title="Move Down"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-
-                              {lesson.videoUrl ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewVideo(lesson)}
-                                  className="rounded-full p-1.5 text-[#0A66C2] hover:bg-[#E8F1FA]"
-                                  title="Preview Uploaded Video"
-                                >
-                                  <Eye className="h-3.5 w-3.5" />
-                                </button>
-                              ) : null}
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openLessonCreator(sec.id, ch.id, lIdx, lesson)
-                                }
-                                className="rounded-full p-1.5 text-[#374151] hover:bg-[#F3F4F6] dark:text-[#AAAAAA]"
-                                title="Edit Lesson"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteLesson(lesson.id)}
-                                className="rounded-full p-1.5 text-[#DC2626] hover:bg-[#FEE2E2]/60"
-                                title="Delete Lesson"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3 font-medium text-[#4B4F56] tabular-nums dark:text-[#CBD5E1]">
+                                  {lesson.durationText || '—'}
+                                </td>
+                                <td className="px-3 py-3">
+                                  {lesson.pdfResources?.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {lesson.pdfResources.map((pdf, pIdx) => (
+                                        <a
+                                          key={pIdx}
+                                          href={pdf.fileUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="inline-flex max-w-[200px] items-center gap-1 rounded-md bg-[#E7F3FF] px-2 py-1 text-[10.5px] font-semibold text-[#0866FF] hover:underline dark:bg-[#1D2D44] dark:text-[#60A5FA]"
+                                          title={pdf.title}
+                                        >
+                                          <FileText className="h-3 w-3 shrink-0" />
+                                          <span className="truncate">{pdf.title}</span>
+                                        </a>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-[#8A8D91]">
+                                      None
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-3">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleToggleLessonPublish(lesson)
+                                    }
+                                    className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10.5px] font-bold transition-opacity hover:opacity-85 ${
+                                      lesson.isPublished
+                                        ? 'bg-[#DCFCE7] text-[#057642] dark:bg-[#132A1C] dark:text-[#22C55E]'
+                                        : 'bg-[#F0F2F5] text-[#65676B] dark:bg-[#272727] dark:text-[#AAAAAA]'
+                                    }`}
+                                  >
+                                    {lesson.isPublished ? 'Published' : 'Draft'}
+                                  </button>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={lIdx === 0}
+                                      onClick={() =>
+                                        void handleReorderLesson(ch, lIdx, -1)
+                                      }
+                                      className="rounded-md p-1.5 text-[#65676B] hover:bg-[#EBEDF0] disabled:opacity-30 dark:hover:bg-[#272727]"
+                                      title="Move Up"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={lIdx === ch.lessons.length - 1}
+                                      onClick={() =>
+                                        void handleReorderLesson(ch, lIdx, 1)
+                                      }
+                                      className="rounded-md p-1.5 text-[#65676B] hover:bg-[#EBEDF0] disabled:opacity-30 dark:hover:bg-[#272727]"
+                                      title="Move Down"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" />
+                                    </button>
+                                    {lesson.videoKey || lesson.videoUrl ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewVideo(lesson)}
+                                        className="rounded-md p-1.5 text-[#0866FF] hover:bg-[#E7F3FF] dark:hover:bg-[#1D2D44]"
+                                        title="Preview Video"
+                                      >
+                                        <Eye className="h-3.5 w-3.5" />
+                                      </button>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openLessonCreator(sec.id, ch.id, lIdx, lesson)
+                                      }
+                                      className="rounded-md p-1.5 text-[#4B4F56] hover:bg-[#EBEDF0] dark:text-[#AAAAAA] dark:hover:bg-[#272727]"
+                                      title="Edit Lesson"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDeleteLessonStep(1);
+                                        setDeleteLessonTarget(lesson);
+                                      }}
+                                      className="rounded-md p-1.5 text-[#DC2626] hover:bg-[#FEE2E2]/60"
+                                      title="Delete Lesson"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     )}
                   </div>
@@ -624,14 +738,14 @@ function CourseContentInner() {
                       }))
                     }
                     placeholder="New chapter title (e.g. Chapter 2 · Laws of Motion)..."
-                    className="flex-1 rounded-full border border-[#E5E7EB] bg-transparent px-4 py-2 text-xs outline-none dark:border-[#272727]"
+                    className="flex-1 rounded-md border border-[#CCD0D5] bg-transparent px-3 py-1.5 text-xs outline-none dark:border-[#2F2F2F]"
                   />
                   <button
                     type="button"
                     onClick={() =>
                       void handleAddChapter(sec.id, sec.chapters.length)
                     }
-                    className="rounded-full border border-[#0A66C2] px-4 py-2 text-xs font-bold text-[#0A66C2] hover:bg-[#E8F1FA] dark:border-[#3EA6FF] dark:text-[#3EA6FF]"
+                    className="rounded-md border border-[#CCD0D5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1C1E21] hover:bg-[#F5F6F7] dark:border-[#3A3B3C] dark:bg-[#242526] dark:text-[#F1F1F1]"
                   >
                     + Add Chapter
                   </button>
@@ -678,47 +792,20 @@ function CourseContentInner() {
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold">Teacher Name*</label>
-                <input
-                  type="text"
-                  required
-                  value={lessonForm.teacherName}
-                  onChange={(e) =>
-                    setLessonForm({ ...lessonForm, teacherName: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3 py-2 text-xs dark:border-[#272727]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold">Video Duration*</label>
-                <input
-                  type="text"
-                  required
-                  value={lessonForm.durationText}
-                  onChange={(e) =>
-                    setLessonForm({ ...lessonForm, durationText: e.target.value })
-                  }
-                  placeholder="24:15"
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3 py-2 text-xs dark:border-[#272727]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold">Lesson Order</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={lessonForm.order}
-                  onChange={(e) =>
-                    setLessonForm({
-                      ...lessonForm,
-                      order: Number(e.target.value),
-                    })
-                  }
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3 py-2 text-xs dark:border-[#272727]"
-                />
-              </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">Teacher Name*</label>
+              <input
+                type="text"
+                required
+                value={lessonForm.teacherName}
+                onChange={(e) =>
+                  setLessonForm({ ...lessonForm, teacherName: e.target.value })
+                }
+                className="w-full rounded-xl border border-[#D1D5DB] bg-transparent px-3.5 py-2 text-xs dark:border-[#272727]"
+              />
+              <p className="mt-1 text-[11px] text-[#6B7280]">
+                Duration &amp; lesson order (#{lessonForm.order + 1}) are set automatically.
+              </p>
             </div>
 
             <div>
@@ -733,35 +820,6 @@ function CourseContentInner() {
                 }
                 placeholder="Key concepts, formulas, and practice problems covered..."
                 className="w-full rounded-xl border border-[#D1D5DB] bg-transparent p-3 text-xs dark:border-[#272727]"
-              />
-            </div>
-
-            {/* Cloud Video Upload + CDN URL */}
-            <div className="rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 space-y-2.5 dark:border-[#272727] dark:bg-[#212121]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold">Recorded Video Upload</span>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-black px-3.5 py-1.5 text-[11px] font-bold text-white dark:bg-white dark:text-black">
-                  <Upload className="h-3.5 w-3.5" />
-                  Upload Video File
-                  <input
-                    type="file"
-                    accept="video/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleUploadVideoFile(f);
-                    }}
-                  />
-                </label>
-              </div>
-              <input
-                type="text"
-                value={lessonForm.videoUrl}
-                onChange={(e) =>
-                  setLessonForm({ ...lessonForm, videoUrl: e.target.value })
-                }
-                placeholder="Or paste Cloudflare Stream / R2 CDN video URL..."
-                className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs dark:border-[#272727] dark:bg-[#181818]"
               />
             </div>
 
@@ -843,6 +901,40 @@ function CourseContentInner() {
               </div>
             ) : null}
 
+            {/* Recorded Video Upload (auto-starts in background & minimizes like YouTube) */}
+            <div className="space-y-2.5 rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 dark:border-[#272727] dark:bg-[#212121]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="block text-xs font-bold">Recorded Video Upload</span>
+                  <span className="text-[11px] text-[#6B7280]">
+                    Auto-minimizes &amp; publishes in the background once selected.
+                  </span>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-black px-3.5 py-1.5 text-[11px] font-bold text-white dark:bg-white dark:text-black">
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload Video File
+                  <input
+                    type="file"
+                    accept="video/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadVideoFile(f);
+                    }}
+                  />
+                </label>
+              </div>
+              <input
+                type="text"
+                value={lessonForm.videoUrl}
+                onChange={(e) =>
+                  setLessonForm({ ...lessonForm, videoUrl: e.target.value })
+                }
+                placeholder="Or paste Cloudflare Stream / R2 CDN video URL..."
+                className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs dark:border-[#272727] dark:bg-[#181818]"
+              />
+            </div>
+
             {uploadProgress ? (
               <p className="text-xs font-bold text-[#0A66C2]">{uploadProgress}</p>
             ) : null}
@@ -917,6 +1009,37 @@ function CourseContentInner() {
           </div>
         </div>
       ) : null}
+      <ConfirmDialog
+        open={Boolean(deleteLessonTarget)}
+        title={
+          deleteLessonStep === 1
+            ? `Delete "${deleteLessonTarget?.title}"?`
+            : `Final confirmation: Delete "${deleteLessonTarget?.title}"?`
+        }
+        description={
+          deleteLessonStep === 1
+            ? 'Step 1 of 2: Are you sure you want to delete this video lesson and its attached files?'
+            : 'Step 2 of 2: This permanently deletes the video, thumbnail, and PDFs from MongoDB and Firebase Storage.'
+        }
+        confirmLabel={
+          deleteLessonStep === 1 ? 'Yes, Continue' : 'Permanently Delete'
+        }
+        destructive
+        onConfirm={() => {
+          if (deleteLessonStep === 1) {
+            setDeleteLessonStep(2);
+          } else if (deleteLessonTarget) {
+            const targetId = deleteLessonTarget.id;
+            setDeleteLessonTarget(null);
+            setDeleteLessonStep(1);
+            void handleDeleteLesson(targetId);
+          }
+        }}
+        onCancel={() => {
+          setDeleteLessonStep(1);
+          setDeleteLessonTarget(null);
+        }}
+      />
     </AdminShell>
   );
 }

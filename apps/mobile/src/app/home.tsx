@@ -1,12 +1,12 @@
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Bell,
   BookOpen,
   Search,
   User,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   Keyboard,
   Pressable,
@@ -19,9 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { type BottomNavTabKey } from '@/components/bottom-nav-icon';
 import { EmptyStateIllustration } from '@/components/empty-state-illustration';
-import { FloatingBottomNav } from '@/components/floating-bottom-nav';
 import { useAuthStore } from '@/store/auth.store';
 import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
@@ -96,9 +94,11 @@ export default function HomeScreen() {
   const syncCoursesFromBackend = useCoursesStore((s) => s.syncCoursesFromBackend);
   const { width } = useWindowDimensions();
 
-  useEffect(() => {
-    void syncCoursesFromBackend();
-  }, [syncCoursesFromBackend]);
+  useFocusEffect(
+    useCallback(() => {
+      void syncCoursesFromBackend(true);
+    }, [syncCoursesFromBackend]),
+  );
   const user = useAuthStore((s) => s.user);
   const storeProfile = useAuthStore((s) => s.profile);
   const params = useLocalSearchParams<{
@@ -109,7 +109,6 @@ export default function HomeScreen() {
   }>();
 
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<BottomNavTabKey>('Home');
 
   const skills = params.interests
     ? params.interests
@@ -288,13 +287,24 @@ export default function HomeScreen() {
                         {course.instructor} · {course.targetClass}
                       </Text>
                     </View>
-                    <View style={styles.featuredArt}>
+                    <View
+                      style={[
+                        styles.featuredArt,
+                        Boolean(course.thumbnailUrl) && styles.featuredArtThumb,
+                      ]}>
                       {course.thumbnailUrl ? (
-                        <Image
-                          source={{ uri: course.thumbnailUrl }}
-                          style={{ width: 105, height: '100%' }}
-                          contentFit="cover"
-                        />
+                        <View
+                          style={[
+                            styles.featuredThumbBox,
+                            { backgroundColor: course.bannerBg },
+                          ]}>
+                          <Image
+                            source={{ uri: course.thumbnailUrl }}
+                            style={StyleSheet.absoluteFill}
+                            contentFit="cover"
+                            transition={150}
+                          />
+                        </View>
                       ) : (
                         <FeaturedThumb accent={course.bannerAccent} />
                       )}
@@ -340,12 +350,17 @@ export default function HomeScreen() {
                             params: { id: course.id },
                           })
                     }>
-                    <View style={styles.thumbBox}>
+                    <View
+                      style={[
+                        styles.thumbBox,
+                        { backgroundColor: course.bannerBg },
+                      ]}>
                       {course.thumbnailUrl ? (
                         <Image
                           source={{ uri: course.thumbnailUrl }}
                           style={StyleSheet.absoluteFill}
                           contentFit="cover"
+                          transition={150}
                         />
                       ) : (
                         <CourseThumb
@@ -450,12 +465,17 @@ export default function HomeScreen() {
                       params: { id: course.id },
                     })
                   }>
-                  <View style={styles.thumbBox}>
+                  <View
+                    style={[
+                      styles.thumbBox,
+                      { backgroundColor: course.bannerBg },
+                    ]}>
                     {course.thumbnailUrl ? (
                       <Image
                         source={{ uri: course.thumbnailUrl }}
                         style={StyleSheet.absoluteFill}
                         contentFit="cover"
+                        transition={150}
                       />
                     ) : (
                       <CourseThumb
@@ -479,17 +499,6 @@ export default function HomeScreen() {
           ) : null}
         </View>
       </ScrollView>
-
-      {/* Floating WhatsApp-style Bottom Nav */}
-      <FloatingBottomNav
-        activeTab={activeTab}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          if (tab === 'Course') {
-            router.push('/courses');
-          }
-        }}
-      />
     </SafeAreaView>
   );
 }
@@ -610,6 +619,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'flex-end',
   },
+  featuredArtThumb: {
+    width: 144,
+    paddingVertical: 12,
+    paddingRight: 12,
+    alignItems: 'center',
+  },
+  featuredThumbBox: {
+    position: 'relative',
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
   section: {
     paddingTop: 22,
     gap: 12,
@@ -630,7 +652,7 @@ const styles = StyleSheet.create({
   thumbBox: {
     position: 'relative',
     width: '100%',
-    height: 112,
+    aspectRatio: 16 / 9,
     borderRadius: 8,
     overflow: 'hidden',
     borderWidth: 1,

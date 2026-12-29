@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { env } from '../config/env';
 import {
   AuditLog,
+  Session,
   User,
   type AdminRole,
   type ITeacherProfile,
@@ -86,6 +87,20 @@ export async function requireAdminAuth(
       throw new AppError('Admin or Teacher access required.', 403, 'FORBIDDEN');
     }
 
+    if (!isMongoConnected()) {
+      if (devAuthStore.sessions.get(payload.sessionId)?.revoked) {
+        throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+      }
+    } else if (
+      mongoose.connection.readyState === 1 &&
+      mongoose.Types.ObjectId.isValid(payload.sessionId)
+    ) {
+      const sess = await Session.findById(payload.sessionId).select('revoked').lean();
+      if (sess?.revoked) {
+        throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+      }
+    }
+
     if (isMongoConnected()) {
       const user: IUser | null = await User.findById(payload.sub);
       if (
@@ -148,7 +163,7 @@ export async function requireAdminAuth(
       next(err);
       return;
     }
-    next(new AppError('Invalid or expired session.', 401, 'INVALID_ADMIN_TOKEN'));
+    next(new AppError('Invalid authentication token.', 401, 'INVALID_ADMIN_TOKEN'));
   }
 }
 

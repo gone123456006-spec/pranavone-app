@@ -22,7 +22,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FloatingBottomNav } from '@/components/floating-bottom-nav';
 import { useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
@@ -278,27 +277,6 @@ export default function ProfileScreen() {
           </View>
         </View>
       </ScrollView>
-
-      {/* Floating WhatsApp-style Bottom Nav */}
-      <FloatingBottomNav
-        activeTab="My Batch"
-        badgeColor={profileAccent}
-        onSelectTab={(tab) => {
-          if (tab === 'Home') {
-            router.replace({
-              pathname: '/home',
-              params: {
-                name: studentName,
-                state: stateName,
-                educationLevel,
-                interests: interests.join(', '),
-              },
-            });
-          } else if (tab === 'Course') {
-            router.push('/courses');
-          }
-        }}
-      />
     </SafeAreaView>
   );
 }

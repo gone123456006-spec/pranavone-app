@@ -21,6 +21,10 @@ services:
         value: "true"
       - key: KEEP_ALIVE_INTERVAL_MS
         value: "1000"
+      - key: PUBLIC_BASE_URL
+        value: "https://pranavoneapp-api.onrender.com"
+      - key: KEEP_ALIVE_URL
+        value: "https://pranavoneapp-api.onrender.com/ping"
       - key: MONGODB_URI
         sync: false
       - key: JWT_ACCESS_SECRET

@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { env } from '../config/env';
-import { User, type IUser, type UserRole } from '../models';
+import { Session, User, type IUser, type UserRole } from '../models';
 import { devAuthStore } from '../services/dev-store.service';
 import { verifyAccessToken } from '../utils/jwt';
 import { AppError } from './error.middleware';
@@ -42,6 +42,19 @@ export async function requireAuth(
     }
 
     const payload = verifyAccessToken(token);
+    if (env.NODE_ENV === 'development' && mongoose.connection.readyState !== 1) {
+      if (devAuthStore.sessions.get(payload.sessionId)?.revoked) {
+        throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+      }
+    } else if (
+      mongoose.connection.readyState === 1 &&
+      mongoose.Types.ObjectId.isValid(payload.sessionId)
+    ) {
+      const sess = await Session.findById(payload.sessionId).select('revoked').lean();
+      if (sess?.revoked) {
+        throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+      }
+    }
     const user =
       env.NODE_ENV === 'development' && mongoose.connection.readyState !== 1
         ? (devAuthStore.users.get(payload.sub) as unknown as IUser | undefined)
@@ -63,7 +76,7 @@ export async function requireAuth(
       next(err);
       return;
     }
-    next(new AppError('Invalid or expired token', 401, 'INVALID_TOKEN'));
+    next(new AppError('Invalid authentication token', 401, 'INVALID_TOKEN'));
   }
 }
 

@@ -10,6 +10,7 @@ import {
   startNotificationScheduler,
   stopNotificationScheduler,
 } from './services/notification-scheduler.service';
+import { recoverInterruptedUploadJobs } from './services/resumable-upload.service';
 import { initSockets } from './sockets';
 import { logger } from './utils/logger';
 
@@ -25,6 +26,7 @@ async function bootstrap(): Promise<void> {
 
   initSockets(server);
   startNotificationScheduler();
+  void recoverInterruptedUploadJobs();
 
   server.listen(env.PORT, '0.0.0.0', () => {
     logger.info(

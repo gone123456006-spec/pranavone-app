@@ -50,10 +50,11 @@ export function GoogleAuthButton({
       const res = await adminApi.post('/admin/auth/google', { idToken });
       const data = res.data.data as {
         accessToken: string;
+        refreshToken?: string;
         isNewAccount?: boolean;
         admin: AdminProfile;
       };
-      setAdmin(data.admin, data.accessToken);
+      setAdmin(data.admin, data.accessToken, data.refreshToken);
       const isTeacher = data.admin.adminRole === 'teacher';
       const needsProfileOrVerify =
         isTeacher &&

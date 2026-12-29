@@ -1,11 +1,29 @@
 'use client';
 
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { GoogleAuthButton } from '@/components/google-auth-button';
 import { ToastViewport } from '@/components/ui';
+import { hasStoredAdminSession, useAdminStore } from '@/store/admin.store';
 
 export default function TeacherLoginPage() {
+  const router = useRouter();
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!hasStoredAdminSession()) return;
+    const restored = useAdminStore.getState().hydrateAuth();
+    if (restored?.adminRole === 'teacher') {
+      router.replace(
+        restored.profileCompleted === false ||
+          restored.teacherVerificationStatus !== 'approved'
+          ? '/profile'
+          : '/courses',
+      );
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#F0F2F5] px-4 py-10 dark:bg-[#0F0F0F]">

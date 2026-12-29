@@ -1,4 +1,4 @@
-import jwt, { type SignOptions } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { AppError } from '../middleware/error.middleware';
 import type { UserRole } from '../models/user.model';
@@ -32,30 +32,40 @@ function getSecret(kind: 'access' | 'refresh'): string {
   return `dev-only-${kind}-secret-change-in-env`;
 }
 
+/** Persistent access token with NO automatic expiration (invalidated on explicit logout). */
 export function signAccessToken(payload: Omit<AccessTokenPayload, 'type'>): string {
-  return jwt.sign({ ...payload, type: 'access' }, getSecret('access'), {
-    expiresIn: env.JWT_ACCESS_EXPIRES_IN as SignOptions['expiresIn'],
-  });
+  return jwt.sign({ ...payload, type: 'access' }, getSecret('access'));
+}
+
+/** Persistent session token for Admin/Teacher Panel with NO automatic expiration. */
+export function signAdminAccessToken(payload: Omit<AccessTokenPayload, 'type'>): string {
+  return jwt.sign({ ...payload, type: 'access' }, getSecret('access'));
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
-  const decoded = jwt.verify(token, getSecret('access')) as AccessTokenPayload;
+  const decoded = jwt.verify(token, getSecret('access'), {
+    ignoreExpiration: true,
+  }) as AccessTokenPayload;
   if (decoded.type !== 'access' || !decoded.sub) {
     throw new AppError('Invalid access token', 401, 'INVALID_TOKEN');
   }
   return decoded;
 }
 
+/**
+ * Persistent refresh token with NO automatic expiration.
+ * Remains valid indefinitely until explicitly revoked on user logout.
+ */
 export function signRefreshToken(
   payload: Omit<RefreshTokenPayload, 'type'>,
 ): string {
-  return jwt.sign({ ...payload, type: 'refresh' }, getSecret('refresh'), {
-    expiresIn: env.JWT_REFRESH_EXPIRES_IN as SignOptions['expiresIn'],
-  });
+  return jwt.sign({ ...payload, type: 'refresh' }, getSecret('refresh'));
 }
 
 export function verifyRefreshToken(token: string): RefreshTokenPayload {
-  const decoded = jwt.verify(token, getSecret('refresh')) as RefreshTokenPayload;
+  const decoded = jwt.verify(token, getSecret('refresh'), {
+    ignoreExpiration: true,
+  }) as RefreshTokenPayload;
   if (decoded.type !== 'refresh' || !decoded.sub || !decoded.sessionId) {
     throw new AppError('Invalid refresh token', 401, 'INVALID_REFRESH_TOKEN');
   }
@@ -91,6 +101,53 @@ export function verifyAdminMfaChallengeToken(
       'Verification session expired. Please sign in again.',
       401,
       'MFA_EXPIRED',
+    );
+  }
+}
+
+export interface UploadTransferTokenPayload {
+  jobId: string;
+  ownerId: string;
+  type: 'upload_transfer';
+}
+
+/**
+ * Long-lived upload-scoped token allowing chunk uploads & finalization for a single
+ * job to continue seamlessly even after user logout or session rotation.
+ */
+export function signUploadTransferToken(
+  jobId: string,
+  ownerId: string,
+): string {
+  return jwt.sign(
+    { jobId, ownerId, type: 'upload_transfer' },
+    getSecret('access'),
+  );
+}
+
+export function verifyUploadTransferToken(
+  token: string,
+): UploadTransferTokenPayload {
+  try {
+    const decoded = jwt.verify(
+      token,
+      getSecret('access'),
+      { ignoreExpiration: true },
+    ) as UploadTransferTokenPayload;
+    if (
+      decoded.type !== 'upload_transfer' ||
+      !decoded.jobId ||
+      !decoded.ownerId
+    ) {
+      throw new AppError('Invalid upload transfer token.', 401, 'INVALID_UPLOAD_TOKEN');
+    }
+    return decoded;
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError(
+      'Invalid upload transfer token.',
+      401,
+      'INVALID_UPLOAD_TOKEN',
     );
   }
 }

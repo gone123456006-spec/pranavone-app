@@ -7,7 +7,11 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { ToastViewport } from '@/components/ui';
 import { adminApi } from '@/lib/api';
 import { signInWithGoogleFirebase } from '@/lib/firebase';
-import { type AdminProfile, useAdminStore } from '@/store/admin.store';
+import {
+  type AdminProfile,
+  hasStoredAdminSession,
+  useAdminStore,
+} from '@/store/admin.store';
 
 function GoogleGIcon() {
   return (
@@ -46,6 +50,21 @@ export default function SecretAdminLoginPage() {
 
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!hasStoredAdminSession()) return;
+    const restored = useAdminStore.getState().hydrateAuth();
+    if (restored?.adminRole === 'teacher') {
+      router.replace(
+        restored.profileCompleted === false ||
+          restored.teacherVerificationStatus !== 'approved'
+          ? '/profile'
+          : '/courses',
+      );
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
 
   useEffect(() => {
     if (step === 1) {
@@ -109,9 +128,10 @@ export default function SecretAdminLoginPage() {
       });
       const data = res.data.data as {
         accessToken: string;
+        refreshToken?: string;
         admin: AdminProfile;
       };
-      setAdmin(data.admin, data.accessToken);
+      setAdmin(data.admin, data.accessToken, data.refreshToken);
       pushToast({
         title: `Welcome back, ${data.admin.name}`,
         description: 'Signed in successfully.',

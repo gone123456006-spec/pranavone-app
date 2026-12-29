@@ -76,6 +76,32 @@ export interface ToastItem {
   variant?: 'success' | 'error' | 'info';
 }
 
+export const ADMIN_TOKEN_KEY = 'pranavone_admin_token';
+export const ADMIN_REFRESH_TOKEN_KEY = 'pranavone_admin_refresh_token';
+export const ADMIN_PROFILE_KEY = 'pranavone_admin_profile';
+export const ADMIN_SELECTED_TEACHER_KEY = 'pranavone_selected_teacher';
+
+export function hasStoredAdminSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    window.localStorage.getItem(ADMIN_TOKEN_KEY) ||
+      window.localStorage.getItem(ADMIN_REFRESH_TOKEN_KEY) ||
+      window.localStorage.getItem(ADMIN_PROFILE_KEY),
+  );
+}
+
+function readStoredAdminProfile(): AdminProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AdminProfile | null;
+    return parsed?.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 interface AdminState {
   admin: AdminProfile | null;
   checkedAuth: boolean;
@@ -84,7 +110,9 @@ interface AdminState {
   selectedTeacherId: string;
   teachersList: TeacherAccountSummary[];
   toasts: ToastItem[];
-  setAdmin: (admin: AdminProfile | null, token?: string) => void;
+  setAdmin: (admin: AdminProfile | null, token?: string, refreshToken?: string) => void;
+  hydrateAuth: () => AdminProfile | null;
+  clearAdminAuth: () => void;
   setCheckedAuth: (checked: boolean) => void;
   toggleDarkMode: () => void;
   toggleSidebarCollapsed: () => void;
@@ -104,22 +132,60 @@ export const useAdminStore = create<AdminState>((set, get) => ({
   teachersList: [],
   toasts: [],
 
-  setAdmin: (admin, token) => {
+  setAdmin: (admin, token, refreshToken) => {
     if (typeof window !== 'undefined') {
       if (token) {
-        window.sessionStorage.setItem('pranavone_admin_token', token);
-      } else if (!admin) {
-        window.sessionStorage.removeItem('pranavone_admin_token');
-        window.sessionStorage.removeItem('pranavone_selected_teacher');
+        window.localStorage.setItem(ADMIN_TOKEN_KEY, token);
       }
+      if (refreshToken) {
+        window.localStorage.setItem(ADMIN_REFRESH_TOKEN_KEY, refreshToken);
+      }
+      if (admin) {
+        try {
+          window.localStorage.setItem(ADMIN_PROFILE_KEY, JSON.stringify(admin));
+        } catch {
+          // Ignore quota errors
+        }
+      }
+      // NOTE: Never remove tokens here. Only clearAdminAuth() (explicit Logout) clears auth.
     }
     const nextTeacherScope =
       !admin || admin.adminRole !== 'super_admin'
         ? 'all'
         : typeof window !== 'undefined'
-          ? (window.sessionStorage.getItem('pranavone_selected_teacher') ?? 'all')
+          ? (window.localStorage.getItem(ADMIN_SELECTED_TEACHER_KEY) ?? 'all')
           : 'all';
     set({ admin, checkedAuth: true, selectedTeacherId: nextTeacherScope });
+  },
+
+  hydrateAuth: () => {
+    const cached = readStoredAdminProfile();
+    const current = get().admin;
+    const resolved = current ?? cached;
+    if (resolved) {
+      const nextTeacherScope =
+        resolved.adminRole !== 'super_admin'
+          ? 'all'
+          : typeof window !== 'undefined'
+            ? (window.localStorage.getItem(ADMIN_SELECTED_TEACHER_KEY) ?? 'all')
+            : 'all';
+      set({
+        admin: resolved,
+        checkedAuth: true,
+        selectedTeacherId: nextTeacherScope,
+      });
+    }
+    return resolved;
+  },
+
+  clearAdminAuth: () => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(ADMIN_TOKEN_KEY);
+      window.localStorage.removeItem(ADMIN_REFRESH_TOKEN_KEY);
+      window.localStorage.removeItem(ADMIN_PROFILE_KEY);
+      window.localStorage.removeItem(ADMIN_SELECTED_TEACHER_KEY);
+    }
+    set({ admin: null, checkedAuth: true, selectedTeacherId: 'all' });
   },
 
   setCheckedAuth: (checkedAuth) => set({ checkedAuth }),
@@ -140,9 +206,9 @@ export const useAdminStore = create<AdminState>((set, get) => ({
   setSelectedTeacherId: (teacherId) => {
     if (typeof window !== 'undefined') {
       if (teacherId && teacherId !== 'all') {
-        window.sessionStorage.setItem('pranavone_selected_teacher', teacherId);
+        window.localStorage.setItem('pranavone_selected_teacher', teacherId);
       } else {
-        window.sessionStorage.removeItem('pranavone_selected_teacher');
+        window.localStorage.removeItem('pranavone_selected_teacher');
       }
     }
     set({ selectedTeacherId: teacherId || 'all' });
@@ -177,6 +243,7 @@ export function canAccessModule(role: AdminRole | undefined, moduleKey: string):
     return (
       moduleKey === 'courses' ||
       moduleKey === 'course-content' ||
+      moduleKey === 'uploads' ||
       moduleKey === 'live-studio' ||
       moduleKey === 'profile'
     );
@@ -193,6 +260,7 @@ export function canAccessModule(role: AdminRole | undefined, moduleKey: string):
     return (
       moduleKey === 'courses' ||
       moduleKey === 'course-content' ||
+      moduleKey === 'uploads' ||
       moduleKey === 'live-studio'
     );
   }

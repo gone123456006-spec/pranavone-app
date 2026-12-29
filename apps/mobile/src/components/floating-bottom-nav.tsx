@@ -1,3 +1,5 @@
+import { usePathname, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNavIcon, type BottomNavTabKey } from '@/components/bottom-nav-icon';
@@ -106,6 +108,60 @@ export function FloatingBottomNav({
         })}
       </View>
     </View>
+  );
+}
+
+export function PersistentBottomNav() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { isDark } = useAppTheme();
+  const [selectedOverride, setSelectedOverride] = useState<BottomNavTabKey | null>(null);
+
+  const isHome = pathname === '/home';
+  const isCourses = pathname === '/courses';
+  const isProfile = pathname === '/profile';
+
+  if (!isHome && !isCourses && !isProfile) {
+    return null;
+  }
+
+  const routeTab: BottomNavTabKey = isCourses
+    ? 'Course'
+    : isProfile
+      ? 'My Batch'
+      : 'Home';
+
+  const activeTab: BottomNavTabKey =
+    selectedOverride === 'Daily' || (isHome && selectedOverride === 'My Batch')
+      ? selectedOverride
+      : routeTab;
+
+  const badgeColor = isProfile
+    ? isDark
+      ? '#3EA6FF'
+      : '#0A66C2'
+    : undefined;
+
+  return (
+    <FloatingBottomNav
+      activeTab={activeTab}
+      badgeColor={badgeColor}
+      onSelectTab={(tab) => {
+        if (tab === 'Home') {
+          setSelectedOverride(null);
+          if (!isHome) {
+            router.replace('/home');
+          }
+        } else if (tab === 'Course') {
+          setSelectedOverride(null);
+          if (!isCourses) {
+            router.replace('/courses');
+          }
+        } else {
+          setSelectedOverride(tab);
+        }
+      }}
+    />
   );
 }
 

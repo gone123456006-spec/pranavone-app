@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { AuthProvider } from '@/auth/AuthProvider';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { PersistentBottomNav } from '@/components/floating-bottom-nav';
 import { MiniPlayer } from '@/components/mini-player';
 import { useCoursesStore } from '@/store/courses.store';
 import { useLanguageStore } from '@/store/language.store';
@@ -76,6 +77,7 @@ export default function RootLayout() {
             options={{ gestureEnabled: false }}
           />
         </Stack>
+        <PersistentBottomNav />
         <MiniPlayer />
       </AuthProvider>
     </ThemeProvider>

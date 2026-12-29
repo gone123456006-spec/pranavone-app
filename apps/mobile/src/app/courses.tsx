@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   BookOpen,
   Bookmark,
@@ -10,7 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Keyboard,
@@ -24,7 +24,6 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { EmptyStateIllustration } from '@/components/empty-state-illustration';
-import { FloatingBottomNav } from '@/components/floating-bottom-nav';
 import { type CourseItem } from '@/data/courses';
 import { useCoursesStore } from '@/store/courses.store';
 import { useTranslation } from '@/store/language.store';
@@ -108,9 +107,11 @@ export default function CoursesScreen() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
-  useEffect(() => {
-    void syncCoursesFromBackend();
-  }, [syncCoursesFromBackend]);
+  useFocusEffect(
+    useCallback(() => {
+      void syncCoursesFromBackend(true);
+    }, [syncCoursesFromBackend]),
+  );
 
   const categoryLabels: Record<string, string> = {
     All: t.catAll,
@@ -457,16 +458,6 @@ export default function CoursesScreen() {
             </Text>
           </View>
         }
-      />
-
-      {/* Floating WhatsApp-style Bottom Nav */}
-      <FloatingBottomNav
-        activeTab="Course"
-        onSelectTab={(tab) => {
-          if (tab === 'Home') {
-            router.replace('/home');
-          }
-        }}
       />
     </SafeAreaView>
   );

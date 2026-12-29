@@ -1,7 +1,8 @@
+import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import {
   ArrowLeft,
+  Bookmark,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -9,7 +10,7 @@ import {
   PlayCircle,
   User,
 } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -21,7 +22,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { EmptyStateIllustration } from '@/components/empty-state-illustration';
 import { type CourseVideo } from '@/data/courses';
-import { useCoursesStore } from '@/store/courses.store';
+import { prefetchCourseMedia, prefetchLessonMedia, useCoursesStore } from '@/store/courses.store';
+import {
+  destroyParkedMiniPlayer,
+  getParkedMiniVideoId,
+  useMiniPlayerStore,
+} from '@/store/mini-player.store';
 import { useTranslation } from '@/store/language.store';
 import { useAppTheme } from '@/store/theme.store';
 
@@ -36,19 +42,53 @@ export default function CourseDetailScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const courses = useCoursesStore((s) => s.courses);
 
-  const course = courses.find((c) => c.id === params.id) ?? courses[0];
+  const course = params.id
+    ? courses.find((c) => c.id === params.id)
+    : courses[0];
 
   const [activeVideo, setActiveVideo] = useState<CourseVideo | undefined>(
     course?.videos[0],
   );
-  const [hasStarted, setHasStarted] = useState(false);
   const [activeTab, setActiveTab] = useState<'contents' | 'overview'>(
     'contents',
   );
+  const hadCourseRef = useRef(Boolean(course));
+  const redirectedRef = useRef(false);
 
-  const player = useVideoPlayer(activeVideo?.videoUrl ?? null, (p) => {
-    p.loop = false;
-  });
+  // Navigate away cleanly if this course is deleted in real time
+  useEffect(() => {
+    if (course) {
+      hadCourseRef.current = true;
+      return;
+    }
+    if (params.id && hadCourseRef.current && !redirectedRef.current) {
+      redirectedRef.current = true;
+      if (useMiniPlayerStore.getState().session?.courseId === params.id) {
+        destroyParkedMiniPlayer();
+        useMiniPlayerStore.getState().closeMiniPlayer();
+      }
+      router.replace('/courses');
+    }
+  }, [course, params.id, router]);
+
+  // Keep activeVideo valid when lessons are added or deleted
+  useEffect(() => {
+    if (!course) return;
+    if (!course.videos.length) {
+      if (activeVideo) setActiveVideo(undefined);
+      return;
+    }
+    if (!activeVideo || !course.videos.some((v) => v.id === activeVideo.id)) {
+      setActiveVideo(course.videos[0]);
+    }
+  }, [course, activeVideo]);
+
+  // Prefetch lesson signed Firebase URLs while browsing the course
+  useEffect(() => {
+    if (course?.id && course?.videos?.length) {
+      prefetchCourseMedia(course.id, course.videos);
+    }
+  }, [course?.id, course?.videos]);
 
   if (!course) {
     return (
@@ -90,6 +130,12 @@ export default function CourseDetailScreen() {
 
   const handlePlayVideo = (video: CourseVideo) => {
     setActiveVideo(video);
+    if (getParkedMiniVideoId() && getParkedMiniVideoId() !== video.id) {
+      destroyParkedMiniPlayer();
+    }
+    if (course?.id && (!video.videoUrl || video.hasProtectedMedia)) {
+      prefetchLessonMedia(course.id, video.id);
+    }
     router.push({
       pathname: '/course/watch',
       params: { courseId: course.id, videoId: video.id },
@@ -129,45 +175,54 @@ export default function CourseDetailScreen() {
 
       {/* 16:9 Inline Video Player / Preview Poster */}
       <View style={[styles.playerWrap, { height: playerHeight }]}>
-        {hasStarted ? (
-          <VideoView
-            style={styles.video}
-            player={player}
-            nativeControls
-            fullscreenOptions={{ enable: true }}
-            allowsPictureInPicture
-          />
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              activeVideo ? `Play ${activeVideo.title}` : course.title
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            activeVideo ? `Play ${activeVideo.title}` : course.title
+          }
+          style={[styles.posterOverlay, { backgroundColor: course.bannerBg }]}
+          onPress={() => {
+            if (course.liveSession?.isLive) {
+              handleJoinLive();
+            } else if (activeVideo) {
+              handlePlayVideo(activeVideo);
             }
-            style={[styles.posterOverlay, { backgroundColor: course.bannerBg }]}
-            onPress={() => {
-              if (course.liveSession?.isLive) {
-                handleJoinLive();
-              } else if (activeVideo) {
-                handlePlayVideo(activeVideo);
-              }
-            }}>
-            <View style={styles.posterPlayBtn}>
-              <Play size={26} color="#FFFFFF" fill="#FFFFFF" />
-            </View>
-            <Text numberOfLines={1} style={styles.posterTitle}>
-              {course.liveSession?.isLive
-                ? course.liveSession.title
-                : activeVideo?.title ?? course.title}
-            </Text>
-            <Text style={styles.posterHint}>
-              {course.liveSession?.isLive
-                ? t.joinLive
-                : activeVideo
-                  ? t.tapToStartWatching
-                  : 'Lessons will appear here once published'}
-            </Text>
-          </Pressable>
-        )}
+          }}>
+          {course.thumbnailUrl ? (
+            <>
+              <Image
+                source={{ uri: course.thumbnailUrl }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={150}
+              />
+              <View style={[StyleSheet.absoluteFill, styles.posterScrim]} />
+            </>
+          ) : null}
+          <View
+            style={[
+              styles.posterPlayBtn,
+              Boolean(course.thumbnailUrl) && styles.posterPlayBtnOverlay,
+            ]}>
+            <Play size={26} color="#FFFFFF" fill="#FFFFFF" />
+          </View>
+          {!course.thumbnailUrl ? (
+            <>
+              <Text numberOfLines={1} style={styles.posterTitle}>
+                {course.liveSession?.isLive
+                  ? course.liveSession.title
+                  : activeVideo?.title ?? course.title}
+              </Text>
+              <Text style={styles.posterHint}>
+                {course.liveSession?.isLive
+                  ? t.joinLive
+                  : activeVideo
+                    ? t.tapToStartWatching
+                    : 'Lessons will appear here once published'}
+              </Text>
+            </>
+          ) : null}
+        </Pressable>
       </View>
 
       <ScrollView
@@ -308,7 +363,7 @@ export default function CourseDetailScreen() {
             </Text>
 
             {course.videos.map((video, index) => {
-              const isActive = hasStarted && video.id === activeVideo?.id;
+              const isActive = video.id === activeVideo?.id;
               return (
                 <Pressable
                   key={video.id}
@@ -323,15 +378,42 @@ export default function CourseDetailScreen() {
                     pressed && styles.pressed,
                   ]}
                   onPress={() => handlePlayVideo(video)}>
-                  <PlayCircle
-                    size={22}
-                    color={isActive ? colors.accent : colors.textMuted}
-                    strokeWidth={isActive ? 2.3 : 1.8}
-                  />
+                  <View
+                    style={[
+                      styles.videoThumb,
+                      { backgroundColor: video.thumbnailUrl ? '#111827' : '#18181B' },
+                    ]}>
+                    {video.thumbnailUrl ? (
+                      <Image
+                        source={{ uri: video.thumbnailUrl }}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                        transition={150}
+                      />
+                    ) : (
+                      <View style={styles.videoFramePlaceholder}>
+                        <Play size={22} color="#FFFFFF" fill="#FFFFFF" />
+                      </View>
+                    )}
+                    {isActive ? (
+                      <View style={styles.playingBadge}>
+                        <Text style={styles.playingBadgeText}>Playing</Text>
+                      </View>
+                    ) : null}
+                    {video.duration ? (
+                      <View style={styles.thumbDurationBadge}>
+                        <Text style={styles.thumbDurationText}>
+                          {video.duration}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
 
                   <View style={styles.videoInfo}>
-                    <Text style={[styles.videoChapter, { color: colors.textMuted }]}>
-                      {index + 1}. {video.chapter}
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.videoChapter, { color: colors.textMuted }]}>
+                      Video {index + 1}
                     </Text>
                     <Text
                       numberOfLines={2}
@@ -342,18 +424,21 @@ export default function CourseDetailScreen() {
                       ]}>
                       {video.title}
                     </Text>
-                  </View>
-
-                  <View style={styles.videoRight}>
-                    {isActive ? (
-                      <Text style={[styles.playingTag, { color: colors.accent }]}>
-                        Playing
-                      </Text>
-                    ) : null}
-                    <Text style={[styles.videoDuration, { color: colors.textMuted }]}>
-                      {video.duration}
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.videoTeacher, { color: colors.textSecondary }]}>
+                      {[video.teacherName || course.instructor, video.chapter]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </Text>
                   </View>
+
+                  <Bookmark
+                    size={20}
+                    color={colors.textMuted}
+                    strokeWidth={1.8}
+                    style={styles.bookmarkIcon}
+                  />
                 </Pressable>
               );
             })}
@@ -364,7 +449,7 @@ export default function CourseDetailScreen() {
               {t.overview}
             </Text>
             <Text style={[styles.description, { color: colors.textSecondary }]}>
-              {course.description}
+              {course.description?.trim() || 'No overview added for this course yet.'}
             </Text>
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -427,11 +512,16 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   posterOverlay: {
+    position: 'relative',
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
     gap: 8,
+    overflow: 'hidden',
+  },
+  posterScrim: {
+    backgroundColor: 'rgba(0, 0, 0, 0.28)',
   },
   posterPlayBtn: {
     width: 58,
@@ -441,6 +531,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
+  },
+  posterPlayBtnOverlay: {
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.85)',
   },
   posterTitle: {
     fontSize: 15,
@@ -546,13 +641,68 @@ const styles = StyleSheet.create({
   },
   videoRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 6,
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
     borderRadius: 8,
+  },
+  videoThumb: {
+    position: 'relative',
+    width: 132,
+    aspectRatio: 16 / 9,
+    borderRadius: 8,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  playingBadge: {
+    position: 'absolute',
+    left: 6,
+    top: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+  },
+  playingBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  thumbDurationBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
+    backgroundColor: 'rgba(17, 24, 39, 0.85)',
+  },
+  thumbDurationText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  videoTeacher: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  videoFramePlaceholder: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bookmarkIcon: {
+    marginTop: 2,
+    flexShrink: 0,
   },
   videoRowActive: {
     backgroundColor: BLUE_LIGHT,

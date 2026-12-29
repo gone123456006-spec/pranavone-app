@@ -34,6 +34,14 @@ import {
   updateLessonHandler,
   updateSectionHandler,
 } from '../controllers/admin-content.controller';
+import {
+  cancelAdminUploadJobHandler,
+  getAdminUploadJobHandler,
+  initUploadJobHandler,
+  initUploadJobSchema,
+  listAdminUploadJobsHandler,
+  retryAdminUploadJobHandler,
+} from '../controllers/resumable-upload.controller';
 import { publicCatalogCache } from '../utils/cache';
 import {
   emitCatalogUpdated,
@@ -46,6 +54,7 @@ import {
   adminLoginSchema,
   adminLogoutHandler,
   adminMeHandler,
+  adminRefreshHandler,
   adminVerifyCredentialsHandler,
   createAdminUserHandler,
   createAdminUserSchema,
@@ -134,6 +143,7 @@ adminRouter.post(
   validateBody(teacherGoogleAuthSchema),
   teacherGoogleAuthHandler,
 );
+adminRouter.post('/auth/refresh', adminRefreshHandler);
 
 // Authenticated Admin & Teacher Endpoints
 adminRouter.use(requireAdminAuth);
@@ -341,6 +351,36 @@ adminRouter.post(
   requireAdminRoles('course_manager', 'notification_manager', 'teacher'),
   upload.single('file'),
   directUploadHandler,
+);
+
+// Persistent Resumable Upload Jobs (DB-backed, survives logout/refresh/restart)
+adminRouter.get(
+  '/uploads/jobs',
+  requireAdminRoles('course_manager', 'teacher'),
+  listAdminUploadJobsHandler,
+);
+adminRouter.post(
+  '/uploads/init',
+  requireAdminRoles('course_manager', 'teacher'),
+  requireVerifiedTeacher,
+  validateBody(initUploadJobSchema),
+  initUploadJobHandler,
+);
+adminRouter.get(
+  '/uploads/jobs/:id',
+  requireAdminRoles('course_manager', 'teacher'),
+  getAdminUploadJobHandler,
+);
+adminRouter.post(
+  '/uploads/jobs/:id/retry',
+  requireAdminRoles('course_manager', 'teacher'),
+  requireVerifiedTeacher,
+  retryAdminUploadJobHandler,
+);
+adminRouter.post(
+  '/uploads/jobs/:id/cancel',
+  requireAdminRoles('course_manager', 'teacher'),
+  cancelAdminUploadJobHandler,
 );
 
 // Push Notification Campaigns (super_admin, notification_manager)

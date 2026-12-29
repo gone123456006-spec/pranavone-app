@@ -3,15 +3,15 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --app-bg: #f3f6f8;
+  --app-bg: #f0f4f8;
   --app-surface: #ffffff;
-  --app-surface-alt: #f3f4f6;
-  --app-border: #e5e7eb;
-  --app-text: #111827;
-  --app-text-secondary: #4b5563;
-  --app-text-muted: #6b7280;
-  --app-blue: #0a66c2;
-  --app-blue-soft: #e8f1fa;
+  --app-surface-alt: #f5f6f7;
+  --app-border: #dddfe2;
+  --app-text: #1c1e21;
+  --app-text-secondary: #4b4f56;
+  --app-text-muted: #65676b;
+  --app-blue: #0866ff;
+  --app-blue-soft: #e7f3ff;
   --app-green: #057642;
   --app-red: #dc2626;
 }
@@ -33,7 +33,35 @@
 body {
   background-color: var(--app-bg);
   color: var(--app-text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Meta Ads Manager compact form controls & focus rings across all admin & teacher pages */
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+input[type="url"],
+input[type="date"],
+input[type="search"],
+select,
+textarea {
+  border-radius: 6px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: #1877f2;
+  box-shadow: 0 0 0 2px rgba(24, 119, 242, 0.14);
+}
+
+button {
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
 
 /* Exact diagonal rupee strikethrough matching mobile course card */

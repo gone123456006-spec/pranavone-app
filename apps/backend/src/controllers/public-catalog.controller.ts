@@ -89,7 +89,7 @@ export async function listPublicCoursesHandler(
 ): Promise<void> {
   const cached = publicCatalogCache.get('courses');
   if (cached) {
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.status(200).json({ success: true, data: cached });
     return;
   }
@@ -205,7 +205,7 @@ export async function listPublicCoursesHandler(
     });
 
     publicCatalogCache.set('courses', formatted, 30_000);
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.status(200).json({ success: true, data: formatted });
     return;
   }
@@ -319,7 +319,7 @@ export async function listPublicCoursesHandler(
   });
 
   publicCatalogCache.set('courses', formatted, 30_000);
-  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.status(200).json({ success: true, data: formatted });
 }
 
@@ -390,6 +390,74 @@ export async function enrollFreeCourseHandler(
   });
 }
 
+async function ensureUserCourseAccess(
+  req: AuthenticatedRequest,
+  course: Awaited<ReturnType<typeof findPublishedCourse>>,
+): Promise<void> {
+  if (!req.auth || !course || req.auth.role === 'admin') return;
+  if (isCourseFree(course)) {
+    await grantEnrollment({
+      userId: req.auth.userId,
+      course,
+      paymentStatus: 'free',
+    }).catch(() => {});
+    return;
+  }
+  await assertCourseAccess(req.auth.userId, course);
+}
+
+async function signLessonMediaPayload(
+  lesson: {
+    id: string;
+    courseId: string;
+    videoKey?: string;
+    videoUrl?: string;
+    pdfResources: Array<{ title: string; fileKey: string; fileUrl: string; sizeBytes?: number }>;
+  },
+  userId: string,
+) {
+  const videoStorageKey = lesson.videoKey || extractMediaKey(lesson.videoUrl);
+  const [signedVideo, pdfResources] = await Promise.all([
+    videoStorageKey ? getSignedReadUrl(videoStorageKey, userId) : Promise.resolve(null),
+    Promise.all(
+      lesson.pdfResources.map(async (pdf) => {
+        const pdfKey = pdf.fileKey || extractMediaKey(pdf.fileUrl);
+        if (!pdfKey) {
+          return {
+            title: pdf.title,
+            fileKey: pdf.fileKey,
+            fileUrl: pdf.fileUrl,
+            sizeBytes: pdf.sizeBytes,
+            expiresAt: null as string | null,
+          };
+        }
+        const signed = await getSignedReadUrl(pdfKey, userId);
+        return {
+          title: pdf.title,
+          fileKey: pdf.fileKey,
+          fileUrl: signed.url,
+          sizeBytes: pdf.sizeBytes,
+          expiresAt: signed.expiresAt.toISOString(),
+        };
+      }),
+    ),
+  ]);
+
+  const expiresAt =
+    signedVideo?.expiresAt.toISOString() ??
+    pdfResources.find((p) => p.expiresAt)?.expiresAt ??
+    null;
+
+  return {
+    lessonId: lesson.id,
+    courseId: lesson.courseId,
+    videoUrl: signedVideo?.url ?? lesson.videoUrl ?? '',
+    pdfUrl: pdfResources[0]?.fileUrl ?? '',
+    pdfResources: pdfResources.map(({ expiresAt: _drop, ...rest }) => rest),
+    expiresAt,
+  };
+}
+
 export async function getLessonMediaHandler(
   req: AuthenticatedRequest,
   res: Response,
@@ -401,56 +469,66 @@ export async function getLessonMediaHandler(
   const course = await findPublishedCourse(courseId);
   if (!course) throw new AppError('Course not found.', 404, 'COURSE_NOT_FOUND');
 
-  if (req.auth.role !== 'admin') {
-    await assertCourseAccess(req.auth.userId, course);
-  }
+  await ensureUserCourseAccess(req, course);
 
   const lesson = await findPublishedLesson(lessonId);
   if (!lesson || lesson.courseId !== course.id) {
     throw new AppError('Lesson not found in this course.', 404, 'LESSON_NOT_FOUND');
   }
 
-  const videoStorageKey = lesson.videoKey || extractMediaKey(lesson.videoUrl);
-  let videoUrl = lesson.videoUrl ?? '';
-  let expiresAt: string | null = null;
+  const payload = await signLessonMediaPayload(lesson, req.auth.userId);
 
-  if (videoStorageKey) {
-    const signed = await getSignedReadUrl(videoStorageKey, req.auth.userId);
-    videoUrl = signed.url;
-    expiresAt = signed.expiresAt.toISOString();
-  }
+  res.status(200).json({
+    success: true,
+    data: payload,
+  });
+}
 
-  const pdfResources = await Promise.all(
-    lesson.pdfResources.map(async (pdf) => {
-      const pdfKey = pdf.fileKey || extractMediaKey(pdf.fileUrl);
-      if (!pdfKey) {
-        return {
-          title: pdf.title,
-          fileKey: pdf.fileKey,
-          fileUrl: pdf.fileUrl,
-          sizeBytes: pdf.sizeBytes,
-        };
-      }
-      const signed = await getSignedReadUrl(pdfKey, req.auth!.userId);
-      expiresAt = expiresAt ?? signed.expiresAt.toISOString();
-      return {
-        title: pdf.title,
-        fileKey: pdf.fileKey,
-        fileUrl: signed.url,
-        sizeBytes: pdf.sizeBytes,
-      };
-    }),
+export async function getCourseMediaBundleHandler(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  if (!req.auth) throw new AppError('Authentication required.', 401, 'UNAUTHORIZED');
+  const courseId = String(req.params.courseId ?? '');
+
+  const course = await findPublishedCourse(courseId);
+  if (!course) throw new AppError('Course not found.', 404, 'COURSE_NOT_FOUND');
+
+  await ensureUserCourseAccess(req, course);
+
+  const rawLessons = isMongoConnected()
+    ? (
+        await Lesson.find({ courseId: course.id, isPublished: true })
+          .select('courseId videoKey videoUrl pdfResources')
+          .sort({ order: 1 })
+          .lean()
+      ).map((l) => ({
+        id: String(l._id),
+        courseId: String(l.courseId),
+        videoKey: l.videoKey,
+        videoUrl: l.videoUrl,
+        pdfResources: l.pdfResources ?? [],
+      }))
+    : Array.from(devAuthStore.lessons.values())
+        .filter((l) => l.courseId === course.id && l.isPublished)
+        .sort((a, b) => a.order - b.order)
+        .map((l) => ({
+          id: l._id,
+          courseId: l.courseId,
+          videoKey: l.videoKey,
+          videoUrl: l.videoUrl,
+          pdfResources: l.pdfResources ?? [],
+        }));
+
+  const lessons = await Promise.all(
+    rawLessons.map((lesson) => signLessonMediaPayload(lesson, req.auth!.userId)),
   );
 
   res.status(200).json({
     success: true,
     data: {
-      lessonId: lesson.id,
       courseId: course.id,
-      videoUrl,
-      pdfUrl: pdfResources[0]?.fileUrl ?? '',
-      pdfResources,
-      expiresAt,
+      lessons,
     },
   });
 }

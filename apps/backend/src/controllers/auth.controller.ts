@@ -13,7 +13,7 @@ import {
   verifyOtpAndLogin,
 } from '../services/auth.service';
 
-const REFRESH_COOKIE_MAX_AGE = 365 * 24 * 60 * 60 * 1000;
+const REFRESH_COOKIE_MAX_AGE = 10 * 365 * 24 * 60 * 60 * 1000;
 const ACCESS_COOKIE_MAX_AGE = 15 * 60 * 1000;
 
 function setAuthCookies(

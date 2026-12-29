@@ -3,6 +3,7 @@ import { type Document, model, Schema, type Types } from 'mongoose';
 export interface ISession extends Document {
   userId: Types.ObjectId;
   refreshTokenHash: string;
+  previousRefreshTokenHash?: string;
   deviceId: string;
   deviceName?: string;
   platform?: string;
@@ -24,6 +25,7 @@ const sessionSchema = new Schema<ISession>(
       required: true,
     },
     refreshTokenHash: { type: String, required: true, unique: true },
+    previousRefreshTokenHash: { type: String },
     deviceId: { type: String, required: true, trim: true, maxlength: 120 },
     deviceName: { type: String, trim: true, maxlength: 120 },
     platform: { type: String, trim: true, maxlength: 40 },

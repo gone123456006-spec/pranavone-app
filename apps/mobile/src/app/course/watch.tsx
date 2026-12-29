@@ -1,9 +1,15 @@
-import { useEvent } from 'expo';
 import { Asset } from 'expo-asset';
 import { File, Paths } from 'expo-file-system';
+import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
-import { VideoView } from 'expo-video';
+import {
+  type ContentType,
+  type VideoPlayer,
+  type VideoPlayerStatus,
+  type VideoSource,
+  VideoView,
+} from 'expo-video';
 import {
   Award,
   Bookmark,
@@ -35,7 +41,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -58,19 +64,22 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { VoiceWaveform } from '@/components/voice-waveform';
 import { YouTubeLiveChat } from '@/components/youtube-live-chat';
-import { type CourseVideo } from '@/data/courses';
+import { type CourseItem, type CourseVideo } from '@/data/courses';
 import { getMobileSocket } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth.store';
 import {
+  getCachedLessonMedia,
   getInitialLiveChat,
   type LiveChatMessage,
+  prefetchLessonMedia,
   resolveProtectedLessonMedia,
   useCoursesStore,
 } from '@/store/courses.store';
 import {
-  getLoadedVideoId,
-  getSharedVideoPlayer,
-  setLoadedVideoId,
+  createIndependentVideoPlayer,
+  destroyParkedMiniPlayer,
+  peekParkedMiniPlayer,
+  releaseVideoPlayer,
   useMiniPlayerStore,
 } from '@/store/mini-player.store';
 import { useTranslation } from '@/store/language.store';
@@ -80,6 +89,73 @@ const BLUE = '#000000';
 const BLUE_LIGHT = '#F3F4F6';
 const PLAYBACK_RATES = [1.0, 1.25, 1.5, 2.0, 0.75] as const;
 const QUALITY_OPTIONS = ['Low', 'Medium', 'High'] as const;
+
+const EMPTY_VIDEO: CourseVideo = {
+  id: '',
+  title: '',
+  chapter: '',
+  duration: '0:00',
+  videoUrl: '',
+};
+const EMPTY_COURSE: CourseItem = {
+  id: '',
+  title: '',
+  category: '',
+  targetClass: '',
+  language: '',
+  examTag: '',
+  deliveryMode: 'Recorded' as const,
+  startedOn: '',
+  statusText: '',
+  price: '',
+  instructor: '',
+  duration: '',
+  level: '',
+  description: '',
+  bannerBg: '#F3F4F6',
+  bannerAccent: '#111827',
+  videos: [] as CourseVideo[],
+};
+
+function buildPlayableSource(rawSource: unknown): VideoSource {
+  if (!rawSource) return null;
+  if (typeof rawSource === 'string') {
+    const trimmed = rawSource.trim();
+    if (!trimmed) return null;
+    const isHls = trimmed.toLowerCase().includes('.m3u8');
+    const isRemote = trimmed.startsWith('http://') || trimmed.startsWith('https://');
+    if (isRemote) {
+      return {
+        uri: trimmed,
+        contentType: (isHls ? 'hls' : 'progressive') as ContentType,
+        // Direct HTTP byte-range streaming avoids SimpleCache/ResourceLoaderDelegate stalls.
+        useCaching: false,
+      };
+    }
+    return trimmed;
+  }
+  if (typeof rawSource === 'number') {
+    return rawSource;
+  }
+  if (typeof rawSource === 'object') {
+    const obj = rawSource as {
+      uri?: string;
+      useCaching?: boolean;
+      contentType?: ContentType;
+    };
+    if (typeof obj.uri === 'string') {
+      const isHls = obj.uri.toLowerCase().includes('.m3u8');
+      return {
+        ...obj,
+        contentType:
+          obj.contentType ?? ((isHls ? 'hls' : 'progressive') as ContentType),
+        useCaching: false,
+      };
+    }
+    return rawSource as VideoSource;
+  }
+  return null;
+}
 
 function formatSeconds(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -132,34 +208,9 @@ export default function WatchVideoScreen() {
     };
   }, [avatarKey]);
 
-  const EMPTY_VIDEO: CourseVideo = {
-    id: '',
-    title: '',
-    chapter: '',
-    duration: '0:00',
-    videoUrl: '',
-  };
-  const EMPTY_COURSE = {
-    id: '',
-    title: '',
-    category: '',
-    targetClass: '',
-    language: '',
-    examTag: '',
-    deliveryMode: 'Recorded' as const,
-    startedOn: '',
-    statusText: '',
-    price: '',
-    instructor: '',
-    duration: '',
-    level: '',
-    description: '',
-    bannerBg: '#F3F4F6',
-    bannerAccent: '#111827',
-    videos: [] as CourseVideo[],
-  };
-
-  const foundCourse = courses.find((c) => c.id === params.courseId) ?? courses[0];
+  const foundCourse = params.courseId
+    ? courses.find((c) => c.id === params.courseId)
+    : courses[0];
   const course = foundCourse ?? EMPTY_COURSE;
   const isLiveMode = params.mode === 'live' && Boolean(course.liveSession?.isLive);
   const liveVideo: CourseVideo | null = course.liveSession
@@ -177,12 +228,49 @@ export default function WatchVideoScreen() {
     course.videos[0] ||
     EMPTY_VIDEO;
 
-  const player = getSharedVideoPlayer();
   const miniSessionAtMount = useRef(useMiniPlayerStore.getState().session).current;
-  const resumingFromMini = useRef(
-    miniSessionAtMount?.videoId === initialVideo.id &&
-    getLoadedVideoId() === initialVideo.id,
-  ).current;
+  const [playerState, setPlayerState] = useState<{
+    id: number;
+    player: VideoPlayer;
+    resumed: boolean;
+    startedSync: boolean;
+  }>(() => {
+    const claimed = initialVideo.id ? peekParkedMiniPlayer(initialVideo.id) : null;
+    if (claimed) {
+      if ((miniSessionAtMount?.isPlaying ?? claimed.playing) && !claimed.playing) {
+        try {
+          claimed.play();
+        } catch {
+          // Ignore if player cannot resume immediately
+        }
+      }
+      return { id: 1, player: claimed, resumed: true, startedSync: true };
+    }
+    const syncRaw = !initialVideo.hasProtectedMedia
+      ? initialVideo.videoUrl
+      : getCachedLessonMedia(course.id, initialVideo.id)?.videoUrl;
+    const playable = buildPlayableSource(syncRaw);
+    const created = createIndependentVideoPlayer(playable);
+    if (playable) {
+      created.play();
+    }
+    return {
+      id: 1,
+      player: created,
+      resumed: false,
+      startedSync: Boolean(playable),
+    };
+  });
+
+  const player = playerState.player;
+  const playerInstanceId = playerState.id;
+  const playerRef = useRef<VideoPlayer>(player);
+  playerRef.current = player;
+  const playerInstanceCounterRef = useRef(1);
+  const handedOffToMiniRef = useRef(false);
+  const handleMinimizeRef = useRef<() => void>(() => {});
+  const resumingFromMini = useRef(playerState.resumed).current;
+  const startedSyncAtMountRef = useRef(playerState.startedSync);
 
   const initialTime = resumingFromMini
     ? player.currentTime || miniSessionAtMount?.currentTime || 0
@@ -356,6 +444,11 @@ export default function WatchVideoScreen() {
   const [saved, setSaved] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [controlsInteractionTick, setControlsInteractionTick] = useState(0);
+  const [seekRipple, setSeekRipple] = useState<{
+    side: 'left' | 'right';
+    seconds: number;
+  } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(
     resumingFromMini ? player.loop : false,
@@ -374,10 +467,128 @@ export default function WatchVideoScreen() {
   const [optimisticPlaying, setOptimisticPlaying] = useState(
     resumingFromMini ? player.playing || Boolean(miniSessionAtMount?.isPlaying) : true,
   );
+  const [isPlaying, setIsPlaying] = useState(player.playing);
+  const [playerStatus, setPlayerStatus] = useState<VideoPlayerStatus>(player.status);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [isLoadingSource, setIsLoadingSource] = useState(
+    !playerState.resumed && !playerState.startedSync,
+  );
+  const [hasFirstFrame, setHasFirstFrame] = useState(playerState.resumed);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const isLoadingSourceRef = useRef(
+    !playerState.resumed && !playerState.startedSync,
+  );
+  const loadRequestIdRef = useRef(0);
+  const activeVideoRef = useRef(initialVideo);
+  const loadedRouteKeyRef = useRef<string | null>(
+    playerState.resumed || playerState.startedSync
+      ? `${course.id}:${initialVideo.id}:${isLiveMode ? 'live' : 'vod'}`
+      : null,
+  );
+  const loopEnabledRef = useRef(loopEnabled);
+  const courseVideosRef = useRef(course.videos);
+  const isLiveModeRef = useRef(isLiveMode);
+  const loadVideoRef = useRef<
+    ((video: CourseVideo, autoPlay?: boolean) => Promise<void>) | null
+  >(null);
+  const hadCourseRef = useRef(Boolean(foundCourse));
+  const hadActiveVideoRef = useRef(
+    !isLiveMode &&
+      Boolean(
+        initialVideo.id && foundCourse?.videos.some((v) => v.id === initialVideo.id),
+      ),
+  );
+  const handledRemovalRef = useRef(false);
   const [fsContainer, setFsContainer] = useState({ width, height });
 
+  // Immediately stop playback and navigate away if active course or video is deleted
+  useEffect(() => {
+    if (foundCourse) {
+      hadCourseRef.current = true;
+      if (
+        !isLiveMode &&
+        activeVideo.id &&
+        foundCourse.videos.some((v) => v.id === activeVideo.id)
+      ) {
+        hadActiveVideoRef.current = true;
+      }
+    }
+
+    const courseDeleted = Boolean(
+      params.courseId && hadCourseRef.current && !foundCourse,
+    );
+    const videoDeleted = Boolean(
+      !isLiveMode &&
+        foundCourse &&
+        hadActiveVideoRef.current &&
+        activeVideo.id &&
+        !foundCourse.videos.some((v) => v.id === activeVideo.id),
+    );
+
+    if ((!courseDeleted && !videoDeleted) || handledRemovalRef.current) return;
+    handledRemovalRef.current = true;
+    loadRequestIdRef.current += 1;
+    handedOffToMiniRef.current = false;
+    releaseVideoPlayer(playerRef.current);
+    destroyParkedMiniPlayer();
+    useMiniPlayerStore.getState().closeMiniPlayer();
+
+    Alert.alert(
+      courseDeleted ? 'Course Removed' : 'Video Removed',
+      courseDeleted
+        ? 'This course is no longer available.'
+        : 'This video lesson is no longer available.',
+    );
+
+    if (courseDeleted || !foundCourse) {
+      router.replace('/courses');
+    } else {
+      router.replace({ pathname: '/course/[id]', params: { id: foundCourse.id } });
+    }
+  }, [foundCourse, courses, activeVideo.id, isLiveMode, params.courseId, router]);
+
+  loopEnabledRef.current = loopEnabled;
+  courseVideosRef.current = course.videos;
+  isLiveModeRef.current = isLiveMode;
+
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [isSeeking, setIsSeeking] = useState(false);
+  const progressBarRef = useRef<ComponentRef<typeof View> | null>(null);
+  const barWidthRef = useRef(Math.max(1, width - 28));
+  const barBoundsRef = useRef({
+    x: 0,
+    y: 0,
+    width: Math.max(1, width - 28),
+    height: 32,
+  });
+  const wasPlayingBeforeScrubRef = useRef(false);
+  const lastTapAtRef = useRef(0);
+  const lastTapSideRef = useRef<'left' | 'right' | 'center' | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekRippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekSpinnerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrubStartLocXRef = useRef(0);
+  const scrubStartPageXRef = useRef(0);
+  const scrubStartPageYRef = useRef(0);
+  const scrubRotatedRef = useRef(false);
   const isScrubbingRef = useRef(false);
+  const isSeekingRef = useRef(false);
+  const shouldResumeAfterSeekRef = useRef(false);
+  const lastScrubTimeRef = useRef<number | null>(null);
   const seekLockUntilRef = useRef(0);
+  const pendingSeekTargetRef = useRef<number | null>(null);
+
+  const clearSeekState = () => {
+    if (seekSpinnerTimerRef.current) {
+      clearTimeout(seekSpinnerTimerRef.current);
+      seekSpinnerTimerRef.current = null;
+    }
+    isSeekingRef.current = false;
+    setIsSeeking(false);
+    pendingSeekTargetRef.current = null;
+    seekLockUntilRef.current = 0;
+    shouldResumeAfterSeekRef.current = false;
+  };
   const lastFrameRef = useRef<number>(Date.now());
   const displayTimeRef = useRef<number>(initialTime);
   const durationRef = useRef<number>(initialDur);
@@ -386,6 +597,7 @@ export default function WatchVideoScreen() {
       initialDur > 0 ? Math.max(0, Math.min(1, initialTime / initialDur)) : 0,
     ),
   ).current;
+  const bufferedAnim = useRef(new Animated.Value(0)).current;
   const sheetAnim = useRef(new Animated.Value(0)).current;
 
   const openMoreMenu = () => {
@@ -424,6 +636,8 @@ export default function WatchVideoScreen() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (isFullscreen) {
         setIsFullscreen(false);
+      } else {
+        handleMinimizeRef.current();
       }
       return true;
     });
@@ -431,86 +645,222 @@ export default function WatchVideoScreen() {
   }, [isFullscreen]);
 
   useEffect(() => {
-    if (resumingFromMini) {
-      if (miniSessionAtMount?.isPlaying && !player.playing) {
-        player.play();
+    if (!initialVideo.id) return;
+    const routeKey = `${course.id}:${initialVideo.id}:${isLiveMode ? 'live' : 'vod'}`;
+
+    if (startedSyncAtMountRef.current) {
+      startedSyncAtMountRef.current = false;
+      loadedRouteKeyRef.current = routeKey;
+      isLoadingSourceRef.current = false;
+      setIsLoadingSource(false);
+      setLoadError(null);
+      if (resumingFromMini && miniSessionAtMount?.isPlaying && !playerRef.current.playing) {
+        playerRef.current.play();
       }
       return;
     }
 
-    let cancelled = false;
-    setLoadedVideoId(initialVideo.id);
+    if (loadedRouteKeyRef.current === routeKey) return;
+    loadedRouteKeyRef.current = routeKey;
+    void loadVideoRef.current?.(initialVideo, true);
+    // Intentionally keyed only by primitive route identifiers so background
+    // catalog syncs never reload the currently playing video.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [course.id, params.videoId, isLiveMode, initialVideo.id]);
 
-    const loadInitial = async () => {
-      let source = initialVideo.videoUrl;
-      if (!source || initialVideo.hasProtectedMedia) {
-        const signed = await resolveProtectedLessonMedia(course.id, initialVideo.id);
-        if (signed?.videoUrl) source = signed.videoUrl;
-      }
-      if (cancelled || !source) return;
-      await player.replaceAsync(source);
-      if (cancelled) return;
-      player.loop = false;
-      player.preservesPitch = true;
-      player.playbackRate = 1.0;
-      player.play();
-    };
-
-    void loadInitial().catch(() => {});
+  useEffect(() => {
     return () => {
-      cancelled = true;
+      loadRequestIdRef.current += 1;
+      if (!handedOffToMiniRef.current) {
+        releaseVideoPlayer(playerRef.current);
+      }
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      if (seekRippleTimerRef.current) {
+        clearTimeout(seekRippleTimerRef.current);
+        seekRippleTimerRef.current = null;
+      }
+      if (seekSpinnerTimerRef.current) {
+        clearTimeout(seekSpinnerTimerRef.current);
+        seekSpinnerTimerRef.current = null;
+      }
     };
-  }, [course.id, initialVideo.hasProtectedMedia, initialVideo.id, initialVideo.videoUrl, miniSessionAtMount, player, resumingFromMini]);
-
-  const { isPlaying } = useEvent(player, 'playingChange', {
-    isPlaying: player.playing,
-  });
-  const { status } = useEvent(player, 'statusChange', {
-    status: player.status,
-  });
-
-  const isBuffering = status === 'loading';
+  }, []);
 
   useEffect(() => {
-    setOptimisticPlaying(isPlaying);
-  }, [isPlaying]);
+    if (
+      !controlsVisible ||
+      !optimisticPlaying ||
+      isScrubbing ||
+      isSeeking ||
+      moreMenuVisible
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setControlsVisible(false);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [
+    controlsInteractionTick,
+    controlsVisible,
+    isScrubbing,
+    isSeeking,
+    moreMenuVisible,
+    optimisticPlaying,
+  ]);
+
+  const effectiveLoadError =
+    loadError ||
+    (playerStatus === 'error' && !isLoadingSource
+      ? playerError || 'Video failed to load. Tap to retry.'
+      : null);
+  const isBuffering =
+    !effectiveLoadError && (isLoadingSource || isSeeking || playerStatus === 'loading');
 
   useEffect(() => {
+    setIsPlaying(player.playing);
+    setPlayerStatus(player.status);
+    setPlayerError(null);
+
     const syncDuration = () => {
+      if (isLoadingSourceRef.current) return;
       if (player.duration > 0) {
         durationRef.current = player.duration;
         setDuration(player.duration);
       }
       if (!isScrubbingRef.current && Date.now() > seekLockUntilRef.current) {
+        pendingSeekTargetRef.current = null;
         updateTimeline(player.currentTime || 0, player.duration);
       }
     };
 
+    const playingSub = player.addListener('playingChange', (payload) => {
+      setIsPlaying(payload.isPlaying);
+      if (
+        payload.isPlaying ||
+        !(isSeekingRef.current && shouldResumeAfterSeekRef.current)
+      ) {
+        setOptimisticPlaying(payload.isPlaying);
+      }
+      if (payload.isPlaying) {
+        setHasFirstFrame(true);
+      }
+    });
+
+    const statusSub = player.addListener('statusChange', (payload) => {
+      setPlayerStatus(payload.status);
+      if (payload.status === 'error') {
+        clearSeekState();
+        setPlayerError(payload.error?.message || 'Video failed to play. Tap to retry.');
+      } else if (payload.status === 'readyToPlay') {
+        setPlayerError(null);
+        setHasFirstFrame(true);
+        const target = pendingSeekTargetRef.current;
+        if (isSeekingRef.current && target !== null) {
+          if (shouldResumeAfterSeekRef.current && !player.playing) {
+            try {
+              player.play();
+            } catch {
+              // Ignore if player cannot play yet
+            }
+          }
+          if (Math.abs((player.currentTime || 0) - target) < 2.5) {
+            clearSeekState();
+            lastFrameRef.current = Date.now();
+            updateTimeline(player.currentTime || target, player.duration);
+          }
+        }
+        const list = courseVideosRef.current;
+        const idx = list.findIndex((v) => v.id === activeVideoRef.current.id);
+        const nextVid = idx >= 0 ? list[idx + 1] : undefined;
+        if (nextVid?.id && (!nextVid.videoUrl || nextVid.hasProtectedMedia)) {
+          prefetchLessonMedia(course.id, nextVid.id);
+        }
+      }
+      syncDuration();
+    });
+
     const timeSub = player.addListener('timeUpdate', (payload) => {
+      if (isLoadingSourceRef.current) return;
       if (player.duration > 0) {
         durationRef.current = player.duration;
         setDuration(player.duration);
-      }
-      if (!isScrubbingRef.current && Date.now() > seekLockUntilRef.current) {
-        const diff = Math.abs(payload.currentTime - displayTimeRef.current);
-        if (diff > 0.6) {
-          updateTimeline(payload.currentTime, player.duration);
+        if (typeof payload.bufferedPosition === 'number' && payload.bufferedPosition >= 0) {
+          bufferedAnim.setValue(
+            Math.max(0, Math.min(1, payload.bufferedPosition / player.duration)),
+          );
         }
+      }
+      if (typeof payload.currentTime === 'number' && payload.currentTime > 0.05) {
+        setHasFirstFrame(true);
+      }
+      if (isScrubbingRef.current) return;
+
+      const target = pendingSeekTargetRef.current;
+      if (target !== null) {
+        if (
+          Math.abs(payload.currentTime - target) < 2.0 ||
+          Date.now() > seekLockUntilRef.current
+        ) {
+          const shouldResume = shouldResumeAfterSeekRef.current;
+          clearSeekState();
+          lastFrameRef.current = Date.now();
+          updateTimeline(payload.currentTime, player.duration);
+          if (shouldResume && !player.playing) {
+            try {
+              player.play();
+            } catch {
+              // Ignore if player cannot resume immediately
+            }
+          }
+        }
+        return;
+      }
+
+      const diff = Math.abs(payload.currentTime - displayTimeRef.current);
+      if (diff > 0.35) {
+        lastFrameRef.current = Date.now();
+        updateTimeline(payload.currentTime, player.duration);
       }
     });
     const loadSub = player.addListener('sourceLoad', syncDuration);
-    const statusSub = player.addListener('statusChange', syncDuration);
+    const endSub = player.addListener('playToEnd', () => {
+      if (isLiveModeRef.current || loopEnabledRef.current) return;
+      const list = courseVideosRef.current;
+      const idx = list.findIndex((v) => v.id === activeVideoRef.current.id);
+      if (idx >= 0 && idx + 1 < list.length) {
+        const nextVid = list[idx + 1];
+        if (nextVid) {
+          void loadVideoRef.current?.(nextVid, true);
+        }
+      } else {
+        setOptimisticPlaying(false);
+      }
+    });
 
     return () => {
+      playingSub.remove();
+      statusSub.remove();
       timeSub.remove();
       loadSub.remove();
-      statusSub.remove();
+      endSub.remove();
     };
-  }, [player]);
+  }, [course.id, player]);
 
   // Smooth 60fps native-animated timeline interpolation while playing
   useEffect(() => {
-    if (!optimisticPlaying || isBuffering) return;
+    if (
+      !isPlaying ||
+      playerStatus !== 'readyToPlay' ||
+      isLoadingSource ||
+      isScrubbing ||
+      isSeeking
+    ) {
+      return;
+    }
     let rafId = 0;
     lastFrameRef.current = Date.now();
 
@@ -519,7 +869,7 @@ export default function WatchVideoScreen() {
       const dt = (now - lastFrameRef.current) / 1000;
       lastFrameRef.current = now;
 
-      if (!isScrubbingRef.current) {
+      if (!isScrubbingRef.current && pendingSeekTargetRef.current === null) {
         const rate = PLAYBACK_RATES[rateIndex]!;
         const dur = durationRef.current;
         const maxT = dur > 0 ? dur : 999999;
@@ -531,7 +881,7 @@ export default function WatchVideoScreen() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [optimisticPlaying, isBuffering, rateIndex]);
+  }, [isLoadingSource, isPlaying, isScrubbing, isSeeking, playerStatus, rateIndex]);
 
   const playerHeight = Math.round((width * 9) / 16);
   const currentIndex = course.videos.findIndex((v) => v.id === activeVideo.id);
@@ -554,25 +904,107 @@ export default function WatchVideoScreen() {
     return 'Download the Class 01 PDF below for daily practice problems';
   })();
 
-  const handleSelectVideo = (video: CourseVideo) => {
+  const loadVideoIntoPlayer = async (video: CourseVideo, autoPlay = true) => {
+    const reqId = ++loadRequestIdRef.current;
+    loadedRouteKeyRef.current = `${course.id}:${video.id}:${isLiveMode ? 'live' : 'vod'}`;
+    handedOffToMiniRef.current = false;
+
+    // Completely destroy the previous independent player so audio/decoders never bleed.
+    releaseVideoPlayer(playerRef.current);
+    destroyParkedMiniPlayer();
+
+    const syncRaw = !video.hasProtectedMedia
+      ? video.videoUrl
+      : getCachedLessonMedia(course.id, video.id)?.videoUrl;
+    const syncPlayable = buildPlayableSource(syncRaw);
+
+    const freshPlayer = createIndependentVideoPlayer(syncPlayable);
+    freshPlayer.playbackRate = PLAYBACK_RATES[rateIndex] ?? 1.0;
+    freshPlayer.loop = loopEnabled;
+    freshPlayer.preservesPitch = true;
+
+    const nextId = ++playerInstanceCounterRef.current;
+    playerRef.current = freshPlayer;
+    setPlayerState({
+      id: nextId,
+      player: freshPlayer,
+      resumed: false,
+      startedSync: Boolean(syncPlayable),
+    });
+
+    activeVideoRef.current = video;
     setActiveVideo(video);
-    setLoadedVideoId(video.id);
+    isScrubbingRef.current = false;
+    setIsScrubbing(false);
+    lastScrubTimeRef.current = null;
     durationRef.current = 0;
     setDuration(0);
+    clearSeekState();
+    bufferedAnim.setValue(0);
     updateTimeline(0, 0);
-    setOptimisticPlaying(true);
-    player
-      .replaceAsync(video.videoUrl)
-      .then(() => {
-        player.playbackRate = PLAYBACK_RATES[rateIndex]!;
-        player.loop = loopEnabled;
-        player.preservesPitch = true;
-        player.play();
-      })
-      .catch(() => { });
+    setHasFirstFrame(false);
+    setLoadError(null);
+    setPlayerError(null);
+    setOptimisticPlaying(autoPlay);
+
+    if (syncPlayable) {
+      isLoadingSourceRef.current = false;
+      setIsLoadingSource(false);
+      if (autoPlay) {
+        freshPlayer.play();
+      }
+      return;
+    }
+
+    isLoadingSourceRef.current = true;
+    setIsLoadingSource(true);
+
+    try {
+      const signed = await resolveProtectedLessonMedia(course.id, video.id);
+      if (loadRequestIdRef.current !== reqId) return;
+
+      const playable = buildPlayableSource(signed?.videoUrl);
+      if (!playable) {
+        isLoadingSourceRef.current = false;
+        setIsLoadingSource(false);
+        setHasFirstFrame(false);
+        setOptimisticPlaying(false);
+        setLoadError('Unable to load this video. Check your connection and retry.');
+        return;
+      }
+
+      await freshPlayer.replaceAsync(playable);
+      if (loadRequestIdRef.current !== reqId) return;
+
+      isLoadingSourceRef.current = false;
+      setIsLoadingSource(false);
+      if (autoPlay) {
+        freshPlayer.play();
+      } else {
+        freshPlayer.pause();
+      }
+    } catch {
+      if (loadRequestIdRef.current !== reqId) return;
+      isLoadingSourceRef.current = false;
+      setIsLoadingSource(false);
+      setHasFirstFrame(false);
+      setOptimisticPlaying(false);
+      setLoadError('Video failed to load. Tap to retry.');
+    }
+  };
+
+  loadVideoRef.current = loadVideoIntoPlayer;
+
+  const bumpControlsInteraction = () => {
+    setControlsInteractionTick((t) => t + 1);
+  };
+
+  const handleSelectVideo = (video: CourseVideo) => {
+    void loadVideoIntoPlayer(video, true);
   };
 
   const handleTogglePlay = () => {
+    bumpControlsInteraction();
     if (optimisticPlaying) {
       setOptimisticPlaying(false);
       player.pause();
@@ -582,16 +1014,122 @@ export default function WatchVideoScreen() {
     }
   };
 
+  const commitSeek = (target: number, resumePlay = true) => {
+    const dur = durationRef.current;
+    const clamped =
+      dur > 0 ? Math.max(0, Math.min(dur, target)) : Math.max(0, target);
+    if (seekSpinnerTimerRef.current) {
+      clearTimeout(seekSpinnerTimerRef.current);
+      seekSpinnerTimerRef.current = null;
+    }
+    pendingSeekTargetRef.current = clamped;
+    seekLockUntilRef.current = Date.now() + 8000;
+    shouldResumeAfterSeekRef.current = resumePlay;
+    isSeekingRef.current = true;
+    setIsSeeking(true);
+    lastFrameRef.current = Date.now();
+    updateTimeline(clamped, dur);
+
+    try {
+      player.scrubbingModeOptions = { scrubbingModeEnabled: false };
+      player.seekTolerance = { toleranceBefore: 1, toleranceAfter: 1 };
+      player.pause();
+      player.currentTime = clamped;
+      if (resumePlay) {
+        setOptimisticPlaying(true);
+        player.play();
+      }
+    } catch {
+      // Ignore if player source is still loading
+    }
+
+    seekSpinnerTimerRef.current = setTimeout(() => {
+      const shouldResume = shouldResumeAfterSeekRef.current;
+      clearSeekState();
+      if (shouldResume) {
+        try {
+          if (!playerRef.current.playing) {
+            playerRef.current.play();
+          }
+        } catch {
+          // Ignore if player cannot resume
+        }
+      }
+    }, 6000);
+  };
+
   const handleSeekBy = (delta: number) => {
     const dur = durationRef.current;
-    const maxTime = dur > 0 ? dur : Math.max(0, displayTimeRef.current + 10);
-    const next = Math.max(0, Math.min(maxTime, displayTimeRef.current + delta));
-    seekLockUntilRef.current = Date.now() + 1800;
-    updateTimeline(next, dur);
-    player.currentTime = next;
+    const base = pendingSeekTargetRef.current ?? displayTimeRef.current;
+    const maxTime = dur > 0 ? dur : Math.max(0, base + Math.max(0, delta));
+    const next = Math.max(0, Math.min(maxTime, base + delta));
+    commitSeek(next, true);
+    bumpControlsInteraction();
+  };
+
+  const handlePlayerSurfacePress = (
+    pageX: number,
+    pageY: number,
+    fullscreenMode: boolean,
+  ) => {
+    const now = Date.now();
+    const rotated = fullscreenMode && isPortrait;
+    const total = rotated ? height : width;
+    const coord = rotated ? pageY : pageX;
+    const ratio = total > 0 ? coord / total : 0.5;
+    const side: 'left' | 'right' | 'center' =
+      ratio < 0.35 ? 'left' : ratio > 0.65 ? 'right' : 'center';
+
+    if (
+      side !== 'center' &&
+      lastTapSideRef.current === side &&
+      now - lastTapAtRef.current <= 280
+    ) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapAtRef.current = now;
+      lastTapSideRef.current = side;
+      handleSeekBy(side === 'left' ? -10 : 10);
+      setSeekRipple((prev) => ({
+        side,
+        seconds: prev && prev.side === side ? prev.seconds + 10 : 10,
+      }));
+      if (seekRippleTimerRef.current) {
+        clearTimeout(seekRippleTimerRef.current);
+      }
+      seekRippleTimerRef.current = setTimeout(() => {
+        setSeekRipple(null);
+      }, 700);
+      return;
+    }
+
+    lastTapAtRef.current = now;
+    lastTapSideRef.current = side;
+
+    if (side === 'center') {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      setControlsVisible((prev) => !prev);
+      bumpControlsInteraction();
+      return;
+    }
+
+    if (singleTapTimerRef.current) {
+      clearTimeout(singleTapTimerRef.current);
+    }
+    singleTapTimerRef.current = setTimeout(() => {
+      singleTapTimerRef.current = null;
+      setControlsVisible((prev) => !prev);
+      bumpControlsInteraction();
+    }, 220);
   };
 
   const handlePrevNext = (offset: number) => {
+    bumpControlsInteraction();
     const nextIdx =
       (currentIndex + offset + course.videos.length) % course.videos.length;
     const nextVid = course.videos[nextIdx];
@@ -599,6 +1137,7 @@ export default function WatchVideoScreen() {
   };
 
   const handleCycleSpeed = () => {
+    bumpControlsInteraction();
     const nextIdx = (rateIndex + 1) % PLAYBACK_RATES.length;
     const nextRate = PLAYBACK_RATES[nextIdx]!;
     setRateIndex(nextIdx);
@@ -607,72 +1146,138 @@ export default function WatchVideoScreen() {
   };
 
   const handleToggleLoop = () => {
+    bumpControlsInteraction();
     const next = !loopEnabled;
     setLoopEnabled(next);
     player.loop = next;
   };
 
-  const getScrubTime = (locationX: number) => {
+  const getScrubTimeFromCoords = (
+    pageX: number,
+    pageY: number,
+    locationX: number,
+  ) => {
     const dur = durationRef.current;
-    if (dur <= 0 || barWidth <= 0) return 0;
-    const ratio = Math.max(0, Math.min(1, locationX / barWidth));
-    return ratio * dur;
+    if (dur <= 0) return 0;
+    const bounds = barBoundsRef.current;
+    let ratio: number;
+    if (scrubRotatedRef.current) {
+      if (bounds.height > 1 && Number.isFinite(pageY)) {
+        ratio = (pageY - bounds.y) / bounds.height;
+      } else {
+        const axisDelta = pageY - scrubStartPageYRef.current;
+        ratio =
+          barWidthRef.current > 0
+            ? (scrubStartLocXRef.current + axisDelta) / barWidthRef.current
+            : 0;
+      }
+    } else if (bounds.width > 1 && Number.isFinite(pageX)) {
+      ratio = (pageX - bounds.x) / bounds.width;
+    } else {
+      ratio = barWidthRef.current > 0 ? locationX / barWidthRef.current : 0;
+    }
+    return Math.max(0, Math.min(1, ratio)) * dur;
   };
 
-  const handleScrubStart = (locationX: number) => {
+  const measureProgressBar = () => {
+    progressBarRef.current?.measureInWindow((x, y, w, h) => {
+      if (w > 0 && h > 0) {
+        barBoundsRef.current = { x, y, width: w, height: h };
+        barWidthRef.current = scrubRotatedRef.current ? h : w;
+      }
+    });
+  };
+
+  const handleScrubStart = (
+    pageX: number,
+    pageY: number,
+    locationX: number,
+    rotated: boolean,
+  ) => {
+    scrubRotatedRef.current = rotated;
+    scrubStartLocXRef.current = Math.max(0, Math.min(barWidthRef.current, locationX));
+    scrubStartPageXRef.current = pageX;
+    scrubStartPageYRef.current = pageY;
+    wasPlayingBeforeScrubRef.current = optimisticPlaying;
+    measureProgressBar();
     isScrubbingRef.current = true;
-    seekLockUntilRef.current = Date.now() + 1800;
-    updateTimeline(getScrubTime(locationX));
-  };
-
-  const handleScrubMove = (locationX: number) => {
-    seekLockUntilRef.current = Date.now() + 1800;
-    updateTimeline(getScrubTime(locationX));
-  };
-
-  const handleScrubEnd = (locationX: number) => {
-    const t = getScrubTime(locationX);
-    seekLockUntilRef.current = Date.now() + 1800;
+    setIsScrubbing(true);
+    try {
+      player.pause();
+    } catch {
+      // Ignore while player prepares
+    }
+    const t = getScrubTimeFromCoords(pageX, pageY, locationX);
+    lastScrubTimeRef.current = t;
+    pendingSeekTargetRef.current = t;
+    seekLockUntilRef.current = Date.now() + 8000;
+    lastFrameRef.current = Date.now();
     updateTimeline(t);
-    player.currentTime = t;
+  };
+
+  const handleScrubMove = (pageX: number, pageY: number, locationX: number) => {
+    if (!isScrubbingRef.current) return;
+    const t = getScrubTimeFromCoords(pageX, pageY, locationX);
+    lastScrubTimeRef.current = t;
+    pendingSeekTargetRef.current = t;
+    seekLockUntilRef.current = Date.now() + 8000;
+    lastFrameRef.current = Date.now();
+    updateTimeline(t);
+  };
+
+  const handleScrubEnd = (
+    pageX: number,
+    pageY: number,
+    locationX: number,
+    isTerminate = false,
+  ) => {
+    const t =
+      !isTerminate && Number.isFinite(pageX)
+        ? getScrubTimeFromCoords(pageX, pageY, locationX)
+        : (lastScrubTimeRef.current ?? displayTimeRef.current);
     isScrubbingRef.current = false;
+    setIsScrubbing(false);
+    lastScrubTimeRef.current = null;
+    commitSeek(t, true);
+    bumpControlsInteraction();
   };
 
   const openMiniPlayer = useMiniPlayerStore((s) => s.openMiniPlayer);
-  const closeMiniPlayer = useMiniPlayerStore((s) => s.closeMiniPlayer);
+  const clearMiniPlayerSession = useMiniPlayerStore((s) => s.clearMiniPlayerSession);
 
   useEffect(() => {
-    closeMiniPlayer();
-  }, [closeMiniPlayer]);
+    clearMiniPlayerSession(playerRef.current);
+  }, [clearMiniPlayerSession]);
 
   const handleMinimizeToMiniPlayer = () => {
+    if (handedOffToMiniRef.current) return;
     if (isFullscreen) {
       setIsFullscreen(false);
     }
-    openMiniPlayer({
-      courseId: course.id,
-      videoId: activeVideo.id,
-      title: activeVideo.title,
-      courseTitle: course.title,
-      videoUrl: activeVideo.videoUrl,
-      currentTime: player.currentTime || displayTimeRef.current,
-      duration: player.duration > 0 ? player.duration : durationRef.current,
-      isPlaying: optimisticPlaying,
-      isLive: isLiveMode,
-    });
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace({
-        pathname: '/course/[id]',
-        params: { id: course.id },
-      });
-    }
-  };
+    const capturedTime = playerRef.current.currentTime || displayTimeRef.current;
+    const capturedDuration =
+      playerRef.current.duration > 0
+        ? playerRef.current.duration
+        : durationRef.current;
+    const capturedPlaying = optimisticPlaying || playerRef.current.playing;
+    const capturedThumb = activeVideo.thumbnailUrl || course.thumbnailUrl;
 
-  const handleBackFromWatch = () => {
-    player.pause();
-    closeMiniPlayer();
+    handedOffToMiniRef.current = true;
+    openMiniPlayer(
+      {
+        courseId: course.id,
+        videoId: activeVideo.id,
+        title: activeVideo.title,
+        courseTitle: course.title,
+        thumbnailUrl: capturedThumb,
+        videoUrl: activeVideo.videoUrl,
+        currentTime: capturedTime,
+        duration: capturedDuration,
+        isPlaying: capturedPlaying,
+        isLive: isLiveMode,
+      },
+      playerRef.current,
+    );
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -682,6 +1287,7 @@ export default function WatchVideoScreen() {
       });
     }
   };
+  handleMinimizeRef.current = handleMinimizeToMiniPlayer;
 
   const handleShare = async () => {
     try {
@@ -777,9 +1383,13 @@ export default function WatchVideoScreen() {
     inputRange: [0, 1],
     outputRange: ['0%', '100%'],
   });
+  const bufferedWidthInterpolated = bufferedAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
   const thumbLeftInterpolated = progressAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['0%', '97%'],
+    outputRange: ['0%', '100%'],
   });
 
   const isPortrait = fsContainer.height >= fsContainer.width;
@@ -802,13 +1412,37 @@ export default function WatchVideoScreen() {
           ]
           : [styles.playerWrap, { height: playerHeight }]
       }
-      onPress={() => setControlsVisible((prev) => !prev)}>
+      onPress={(e) =>
+        handlePlayerSurfacePress(
+          e.nativeEvent.pageX,
+          e.nativeEvent.pageY,
+          fullscreenMode,
+        )
+      }>
       <VideoView
+        key={playerInstanceId}
         style={styles.video}
         player={player}
         nativeControls={false}
         allowsPictureInPicture
+        useExoShutter
+        onFirstFrameRender={() => setHasFirstFrame(true)}
       />
+
+      {!hasFirstFrame &&
+      playerStatus !== 'readyToPlay' &&
+      !isPlaying &&
+      !effectiveLoadError &&
+      (activeVideo.thumbnailUrl || course.thumbnailUrl) ? (
+        <View style={styles.posterCover} pointerEvents="none">
+          <Image
+            source={{ uri: activeVideo.thumbnailUrl || course.thumbnailUrl }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+          />
+          <View style={styles.posterCoverScrim} />
+        </View>
+      ) : null}
 
       {audioOnly ? (
         <View style={styles.audioOnlyCover}>
@@ -830,9 +1464,60 @@ export default function WatchVideoScreen() {
         </View>
       ) : null}
 
+      {seekRipple ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.seekRippleOverlay,
+            seekRipple.side === 'left'
+              ? styles.seekRippleLeft
+              : styles.seekRippleRight,
+          ]}>
+          <View style={styles.seekRipplePill}>
+            <Text style={styles.seekRippleText}>
+              {seekRipple.side === 'left'
+                ? `« ${seekRipple.seconds}s`
+                : `${seekRipple.seconds}s »`}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {isBuffering && !controlsVisible ? (
         <View style={styles.bufferingCenter}>
           <ActivityIndicator size="large" color="#FFFFFF" />
+        </View>
+      ) : null}
+      {effectiveLoadError ? (
+        <View style={styles.loadErrorOverlay}>
+          <Text style={styles.loadErrorText}>{effectiveLoadError}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading video"
+            style={styles.loadRetryBtn}
+            onPress={() => {
+              void loadVideoIntoPlayer(activeVideoRef.current, true);
+            }}>
+            <Text style={styles.loadRetryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Always-visible slim YouTube bottom progress line when controls are hidden */}
+      {!controlsVisible ? (
+        <View style={styles.miniScrubTrack} pointerEvents="none">
+          <Animated.View
+            style={[
+              styles.miniScrubBuffered,
+              { width: bufferedWidthInterpolated },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.miniScrubFill,
+              { width: progressWidthInterpolated },
+            ]}
+          />
         </View>
       ) : null}
 
@@ -850,10 +1535,12 @@ export default function WatchVideoScreen() {
             <View style={styles.playerTopLeft}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={fullscreenMode ? 'Exit fullscreen' : 'Back'}
+                accessibilityLabel={
+                  fullscreenMode ? 'Exit fullscreen' : 'Minimize to mini player'
+                }
                 hitSlop={10}
                 onPress={() =>
-                  fullscreenMode ? setIsFullscreen(false) : handleBackFromWatch()
+                  fullscreenMode ? setIsFullscreen(false) : handleMinimizeToMiniPlayer()
                 }>
                 <ChevronDown size={24} color="#FFFFFF" />
               </Pressable>
@@ -942,23 +1629,85 @@ export default function WatchVideoScreen() {
           {/* Bottom Progress + Loop / Speed / CC / Fullscreen */}
           <View style={styles.playerBottomWrap}>
             <View
+              ref={progressBarRef}
               style={styles.progressTouch}
-              onLayout={(e) => setBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+              onLayout={(e) => {
+                const w = Math.max(1, e.nativeEvent.layout.width);
+                barWidthRef.current = w;
+                setBarWidth(w);
+                measureProgressBar();
+              }}
               onStartShouldSetResponder={() => true}
+              onStartShouldSetResponderCapture={() => true}
               onMoveShouldSetResponder={() => true}
-              onResponderGrant={(e) => handleScrubStart(e.nativeEvent.locationX)}
-              onResponderMove={(e) => handleScrubMove(e.nativeEvent.locationX)}
-              onResponderRelease={(e) => handleScrubEnd(e.nativeEvent.locationX)}>
-              <View style={styles.progressTrack} pointerEvents="none">
+              onMoveShouldSetResponderCapture={() => true}
+              onResponderTerminationRequest={() => false}
+              onResponderGrant={(e) =>
+                handleScrubStart(
+                  e.nativeEvent.pageX,
+                  e.nativeEvent.pageY,
+                  e.nativeEvent.locationX,
+                  fullscreenMode && isPortrait,
+                )
+              }
+              onResponderMove={(e) =>
+                handleScrubMove(
+                  e.nativeEvent.pageX,
+                  e.nativeEvent.pageY,
+                  e.nativeEvent.locationX,
+                )
+              }
+              onResponderRelease={(e) =>
+                handleScrubEnd(
+                  e.nativeEvent.pageX,
+                  e.nativeEvent.pageY,
+                  e.nativeEvent.locationX,
+                )
+              }
+              onResponderTerminate={(e) =>
+                handleScrubEnd(
+                  e.nativeEvent.pageX,
+                  e.nativeEvent.pageY,
+                  e.nativeEvent.locationX,
+                  true,
+                )
+              }>
+              {isScrubbing ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.scrubTooltip,
+                    { left: thumbLeftInterpolated },
+                  ]}>
+                  <Text style={styles.scrubTooltipText}>
+                    {formatSeconds(displaySeconds)}
+                  </Text>
+                </Animated.View>
+              ) : null}
+              <View
+                style={[
+                  styles.progressTrack,
+                  isScrubbing && styles.progressTrackActive,
+                ]}
+                pointerEvents="none">
+                <Animated.View
+                  style={[
+                    styles.progressBuffered,
+                    isScrubbing && styles.progressFillActive,
+                    { width: bufferedWidthInterpolated },
+                  ]}
+                />
                 <Animated.View
                   style={[
                     styles.progressFill,
+                    isScrubbing && styles.progressFillActive,
                     { width: progressWidthInterpolated },
                   ]}
                 />
                 <Animated.View
                   style={[
                     styles.progressThumb,
+                    isScrubbing && styles.progressThumbActive,
                     { left: thumbLeftInterpolated },
                   ]}
                 />
@@ -1566,12 +2315,20 @@ export default function WatchVideoScreen() {
               <Text style={[styles.metaDate, { color: colors.text }]}>
                 {isLiveMode && course.liveSession
                   ? `${t.liveNow} · ${course.liveSession.instructor} · ${course.liveSession.viewerCount} ${t.watching}`
-                  : `${course.duration} · ${course.startedOn}`}
+                  : [
+                      activeVideo.teacherName || course.instructor,
+                      activeVideo.duration || course.duration,
+                      activeVideo.chapter || course.startedOn,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
               </Text>
               <Text
                 numberOfLines={expanded ? undefined : 3}
                 style={[styles.description, { color: colors.textSecondary }]}>
-                {course.description}
+                {activeVideo.description?.trim() ||
+                  course.description?.trim() ||
+                  'No overview added for this lesson yet.'}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -1610,18 +2367,44 @@ export default function WatchVideoScreen() {
                   <View
                     style={[
                       styles.relatedThumb,
-                      { backgroundColor: isDark ? '#272727' : course.bannerBg },
+                      { backgroundColor: nextVideo.thumbnailUrl ? '#111827' : '#18181B' },
                     ]}>
-                    <PlayCircle size={22} color={colors.accent} />
+                    {nextVideo.thumbnailUrl ? (
+                      <Image
+                        source={{ uri: nextVideo.thumbnailUrl }}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                        transition={150}
+                      />
+                    ) : (
+                      <View style={styles.videoFramePlaceholder}>
+                        <Play size={20} color="#FFFFFF" fill="#FFFFFF" />
+                      </View>
+                    )}
+                    {nextVideo.duration ? (
+                      <View style={styles.relatedDurationBadge}>
+                        <Text style={styles.relatedDurationText}>
+                          {nextVideo.duration}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                   <View style={styles.relatedInfo}>
                     <Text style={[styles.relatedMeta, { color: colors.textMuted }]}>
-                      Step {idx + 1} · {nextVideo.chapter} · {nextVideo.duration}
+                      Video · Step {idx + 1}
                     </Text>
                     <Text numberOfLines={2} style={[styles.relatedTitle, { color: colors.text }]}>
                       {nextVideo.title}
                     </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.relatedMeta, { color: colors.textSecondary }]}>
+                      {[nextVideo.teacherName || course.instructor, nextVideo.chapter]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
                   </View>
+                  <Bookmark size={18} color={colors.textMuted} strokeWidth={1.8} />
                 </Pressable>
               ))}
                 </View>
@@ -1644,14 +2427,41 @@ export default function WatchVideoScreen() {
                     pressed && styles.pressed,
                   ]}
                   onPress={() => handleSelectVideo(video)}>
-                  <PlayCircle
-                    size={21}
-                    color={isPlaying ? colors.accent : colors.textMuted}
-                    strokeWidth={isPlaying ? 2.3 : 1.8}
-                  />
+                  <View
+                    style={[
+                      styles.relatedThumb,
+                      { backgroundColor: video.thumbnailUrl ? '#111827' : '#18181B' },
+                    ]}>
+                    {video.thumbnailUrl ? (
+                      <Image
+                        source={{ uri: video.thumbnailUrl }}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                        transition={150}
+                      />
+                    ) : (
+                      <View style={styles.videoFramePlaceholder}>
+                        <Play size={20} color="#FFFFFF" fill="#FFFFFF" />
+                      </View>
+                    )}
+                    {isPlaying ? (
+                      <View style={styles.playingPill}>
+                        <Text style={styles.playingPillText}>Playing</Text>
+                      </View>
+                    ) : null}
+                    {video.duration ? (
+                      <View style={styles.relatedDurationBadge}>
+                        <Text style={styles.relatedDurationText}>
+                          {video.duration}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                   <View style={styles.videoInfo}>
-                    <Text style={[styles.videoChapter, { color: colors.textMuted }]}>
-                      {index + 1}. {video.chapter}
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.videoChapter, { color: colors.textMuted }]}>
+                      Video {index + 1}
                     </Text>
                     <Text
                       numberOfLines={2}
@@ -1662,10 +2472,15 @@ export default function WatchVideoScreen() {
                       ]}>
                       {video.title}
                     </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.videoChapter, { color: colors.textSecondary }]}>
+                      {[video.teacherName || course.instructor, video.chapter]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
                   </View>
-                  <Text style={[styles.videoDuration, { color: colors.textMuted }]}>
-                    {video.duration}
-                  </Text>
+                  <Bookmark size={18} color={colors.textMuted} strokeWidth={1.8} />
                 </Pressable>
               );
             })}
@@ -1736,6 +2551,39 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     top: 8,
   },
+  loadErrorOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    gap: 12,
+    zIndex: 30,
+  },
+  loadErrorText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  loadRetryBtn: {
+    minHeight: 44,
+    minWidth: 112,
+    paddingHorizontal: 20,
+    borderRadius: 22,
+    backgroundColor: '#0A66C2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadRetryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   centerPlayCircle: {
     width: 58,
     height: 58,
@@ -1749,28 +2597,93 @@ const styles = StyleSheet.create({
   playerBottomWrap: {
     gap: 6,
   },
+  miniScrubTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  miniScrubBuffered: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.5)',
+  },
+  miniScrubFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: '#0A66C2',
+  },
   progressTouch: {
-    paddingVertical: 6,
+    position: 'relative',
+    paddingVertical: 14,
+  },
+  scrubTooltip: {
+    position: 'absolute',
+    top: -22,
+    marginLeft: -22,
+    minWidth: 44,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 5,
+    backgroundColor: 'rgba(0, 0, 0, 0.86)',
+    alignItems: 'center',
+  },
+  scrubTooltipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     position: 'relative',
-    height: 3,
+    height: 3.5,
     borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.35)',
+    backgroundColor: 'rgba(255, 255, 255, 0.3)',
     justifyContent: 'center',
   },
-  progressFill: {
-    height: 3,
+  progressTrackActive: {
+    height: 5.5,
+    borderRadius: 3,
+  },
+  progressBuffered: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    height: 3.5,
     borderRadius: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
+  },
+  progressFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    height: 3.5,
+    borderRadius: 2,
+    backgroundColor: '#0A66C2',
+  },
+  progressFillActive: {
+    height: 5.5,
+    borderRadius: 3,
   },
   progressThumb: {
     position: 'absolute',
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#FFFFFF',
-    marginLeft: -4,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#0A66C2',
+    marginLeft: -7,
+  },
+  progressThumbActive: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    marginLeft: -9,
   },
   playerBottomRow: {
     flexDirection: 'row',
@@ -1946,11 +2859,50 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   relatedThumb: {
-    width: 96,
-    height: 54,
-    borderRadius: 6,
+    position: 'relative',
+    width: 128,
+    aspectRatio: 16 / 9,
+    borderRadius: 8,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  relatedDurationBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
+    backgroundColor: 'rgba(17, 24, 39, 0.85)',
+  },
+  relatedDurationText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  videoFramePlaceholder: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playingPill: {
+    position: 'absolute',
+    left: 6,
+    top: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+  },
+  playingPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#111827',
   },
   relatedInfo: {
     flex: 1,
@@ -2019,6 +2971,40 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  seekRippleOverlay: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: '36%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 20,
+  },
+  seekRippleLeft: {
+    left: 0,
+  },
+  seekRippleRight: {
+    right: 0,
+  },
+  seekRipplePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.58)',
+  },
+  seekRippleText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  posterCover: {
+    ...StyleSheet.absoluteFill,
+  },
+  posterCoverScrim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.42)',
   },
   audioOnlyCover: {
     ...StyleSheet.absoluteFill,

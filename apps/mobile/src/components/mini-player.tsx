@@ -1,33 +1,58 @@
 import { useEvent } from 'expo';
+import { Image } from 'expo-image';
 import { usePathname, useRouter } from 'expo-router';
-import { VideoView } from 'expo-video';
+import { type VideoPlayer, VideoView } from 'expo-video';
 import { Pause, Play, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getSharedVideoPlayer, useMiniPlayerStore } from '@/store/mini-player.store';
+import {
+  type MiniPlayerSession,
+  useMiniPlayerStore,
+} from '@/store/mini-player.store';
 import { useAppTheme } from '@/store/theme.store';
 
-const BLUE = '#000000';
+const BLUE = '#0A66C2';
 const TEAL = '#1E6B7B';
 
+const AUTH_ROUTES = new Set(['/', '/login', '/otp', '/create-profile']);
+
 export function MiniPlayer() {
-  const router = useRouter();
   const pathname = usePathname();
+  const session = useMiniPlayerStore((s) => s.session);
+  const player = useMiniPlayerStore((s) => s.miniPlayer);
+  const isHiddenRoute = pathname === '/course/watch' || AUTH_ROUTES.has(pathname);
+
+  if (!session || !player || isHiddenRoute) return null;
+
+  return (
+    <MiniPlayerInner
+      session={session}
+      player={player}
+      pathname={pathname}
+    />
+  );
+}
+
+function MiniPlayerInner({
+  session,
+  player,
+  pathname,
+}: {
+  session: MiniPlayerSession;
+  player: VideoPlayer;
+  pathname: string;
+}) {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isDark, colors } = useAppTheme();
-  const session = useMiniPlayerStore((s) => s.session);
   const setPlaying = useMiniPlayerStore((s) => s.setPlaying);
   const closeMiniPlayer = useMiniPlayerStore((s) => s.closeMiniPlayer);
 
-  const player = getSharedVideoPlayer();
   const { isPlaying } = useEvent(player, 'playingChange', {
     isPlaying: player.playing,
   });
   const [optimisticPlaying, setOptimisticPlaying] = useState(player.playing);
-
-  const isWatchRoute = pathname === '/course/watch';
-  const visible = Boolean(session && !isWatchRoute);
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const enterAnim = useRef(new Animated.Value(0)).current;
@@ -40,18 +65,26 @@ export function MiniPlayer() {
   }, [isPlaying]);
 
   useEffect(() => {
-    if (!visible || !session) {
-      enterAnim.setValue(0);
-      return;
-    }
-
-    const initialDur = player.duration > 0 ? player.duration : session.duration;
-    const initialTime = player.currentTime > 0 ? player.currentTime : session.currentTime;
+    const initialSession = useMiniPlayerStore.getState().session;
+    const initialDur =
+      player.duration > 0 ? player.duration : initialSession?.duration ?? 0;
+    const initialTime =
+      player.currentTime > 0
+        ? player.currentTime
+        : initialSession?.currentTime ?? 0;
     durationRef.current = initialDur;
     currentTimeRef.current = initialTime;
     progressAnim.setValue(
       initialDur > 0 ? Math.max(0, Math.min(1, initialTime / initialDur)) : 0,
     );
+
+    if (initialSession?.isPlaying && !player.playing) {
+      try {
+        player.play();
+      } catch {
+        // Ignore if player cannot resume immediately
+      }
+    }
 
     enterAnim.setValue(0);
     Animated.spring(enterAnim, {
@@ -77,10 +110,10 @@ export function MiniPlayer() {
     });
 
     return () => timeSub.remove();
-  }, [enterAnim, player, progressAnim, session, visible]);
+  }, [enterAnim, player, progressAnim, session.videoId]);
 
   useEffect(() => {
-    if (!visible || !optimisticPlaying) return;
+    if (!optimisticPlaying) return;
     let rafId = 0;
     lastFrameRef.current = Date.now();
 
@@ -102,9 +135,7 @@ export function MiniPlayer() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [optimisticPlaying, player, progressAnim, visible]);
-
-  if (!visible || !session) return null;
+  }, [optimisticPlaying, player, progressAnim]);
 
   const handleTogglePlay = () => {
     if (optimisticPlaying) {
@@ -141,7 +172,7 @@ export function MiniPlayer() {
   });
   const translateY = enterAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [24, 0],
+    outputRange: [18, 0],
   });
 
   const controlColor = isDark ? '#F1F1F1' : TEAL;
@@ -154,7 +185,6 @@ export function MiniPlayer() {
           bottom: bottomOffset,
           backgroundColor: isDark ? '#212121' : '#FFFFFF',
           borderTopColor: colors.border,
-          opacity: enterAnim,
           transform: [{ translateY }],
         },
       ]}>
@@ -164,9 +194,17 @@ export function MiniPlayer() {
         style={styles.row}
         onPress={handleExpand}>
         <View style={styles.thumbWrap}>
+          {session.thumbnailUrl ? (
+            <Image
+              source={{ uri: session.thumbnailUrl }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+            />
+          ) : null}
           <VideoView
             style={styles.thumbVideo}
             player={player}
+            contentFit="cover"
             nativeControls={false}
           />
           {session.isLive ? (
@@ -189,7 +227,8 @@ export function MiniPlayer() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={optimisticPlaying ? 'Pause mini player' : 'Play mini player'}
-          hitSlop={10}
+          hitSlop={8}
+          android_ripple={{ color: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)', borderless: true }}
           style={styles.iconBtn}
           onPress={handleTogglePlay}>
           {optimisticPlaying ? (
@@ -202,12 +241,10 @@ export function MiniPlayer() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close mini player"
-          hitSlop={10}
+          hitSlop={8}
+          android_ripple={{ color: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)', borderless: true }}
           style={styles.iconBtn}
-          onPress={() => {
-            player.pause();
-            closeMiniPlayer();
-          }}>
+          onPress={closeMiniPlayer}>
           <X size={22} color={controlColor} />
         </Pressable>
       </Pressable>
@@ -219,7 +256,7 @@ export function MiniPlayer() {
           <Animated.View
             style={[
               styles.progressFill,
-              { backgroundColor: isDark ? '#FF0000' : BLUE, width: progressWidth },
+              { backgroundColor: isDark ? '#3EA6FF' : BLUE, width: progressWidth },
             ]}
           />
         )}
@@ -240,8 +277,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.08,
     shadowRadius: 6,
-    elevation: 8,
-    zIndex: 40,
+    elevation: 16,
+    zIndex: 50,
   },
   row: {
     flexDirection: 'row',
@@ -273,18 +310,21 @@ const styles = StyleSheet.create({
     color: '#6B7280',
   },
   iconBtn: {
-    width: 38,
-    height: 38,
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   progressTrack: {
-    height: 3,
+    height: 3.5,
     backgroundColor: '#E5E7EB',
   },
   progressFill: {
     height: '100%',
     backgroundColor: BLUE,
+    borderTopRightRadius: 2,
+    borderBottomRightRadius: 2,
   },
   liveBadge: {
     position: 'absolute',

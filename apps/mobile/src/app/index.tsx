@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
+import { useAuthStore } from '@/store/auth.store';
 import { useTranslation } from '@/store/language.store';
 
 const BLUE = '#000000';
@@ -81,6 +82,10 @@ export default function WelcomeScreen() {
   const router = useRouter();
   const { t } = useTranslation();
   const { width: screenWidth } = useWindowDimensions();
+  const isHydrated = useAuthStore((s) => s.isHydrated);
+  const hasStoredSession = useAuthStore((s) =>
+    Boolean(s.accessToken || s.refreshToken),
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
@@ -107,6 +112,10 @@ export default function WelcomeScreen() {
       setActiveIndex(index);
     }
   };
+
+  if (!isHydrated || hasStoredSession) {
+    return <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']} />;
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>

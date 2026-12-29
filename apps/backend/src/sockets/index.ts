@@ -169,6 +169,38 @@ export function emitLiveEnded(courseId: string): void {
   liveRooms.delete(courseId);
 }
 
+export function emitCourseDeleted(courseId: string): void {
+  if (!ioInstance) return;
+  const timestamp = new Date().toISOString();
+  ioInstance.emit('course:deleted', {
+    courseId,
+    timestamp,
+  });
+  ioInstance.emit('catalog:updated', {
+    reason: 'DELETE_COURSE',
+    resourceId: courseId,
+    timestamp,
+  });
+  if (liveRooms.has(courseId)) {
+    emitLiveEnded(courseId);
+  }
+}
+
+export function emitLessonDeleted(courseId: string, lessonId: string): void {
+  if (!ioInstance) return;
+  const timestamp = new Date().toISOString();
+  ioInstance.emit('lesson:deleted', {
+    courseId,
+    lessonId,
+    timestamp,
+  });
+  ioInstance.emit('catalog:updated', {
+    reason: 'DELETE_LESSON',
+    resourceId: lessonId,
+    timestamp,
+  });
+}
+
 export function initSockets(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     cors: buildCorsOptions(),

@@ -13,6 +13,7 @@ import {
 } from '../utils/crypto';
 import {
   signAccessToken,
+  signAdminAccessToken,
   signRefreshToken,
   verifyRefreshToken,
 } from '../utils/jwt';
@@ -21,7 +22,8 @@ const OTP_EXPIRY_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 30 * 1000;
 const BLOCK_DURATION_MS = 15 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
-const REFRESH_EXPIRY_MS = 365 * 24 * 60 * 60 * 1000;
+// Persistent login policy: sessions never expire automatically; only explicit logout revokes them.
+const PERSISTENT_SESSION_EXPIRES_AT = new Date('2099-12-31T23:59:59.000Z');
 const MAX_OTP_PER_HOUR = 5;
 const MAX_WRONG_ATTEMPTS = 5;
 const DEV_DEMO_PHONE = '+919999999999';
@@ -64,7 +66,7 @@ async function issueUserSession(
     deviceName: meta.deviceName,
     platform: meta.platform,
     ip: meta.ip,
-    expiresAt: new Date(now.getTime() + REFRESH_EXPIRY_MS),
+    expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
     revoked: false,
     lastUsedAt: now,
   });
@@ -251,7 +253,7 @@ export async function verifyOtpAndLogin(
       deviceName: meta.deviceName,
       platform: meta.platform,
       ip: meta.ip,
-      expiresAt: new Date(now.getTime() + REFRESH_EXPIRY_MS),
+      expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
       revoked: false,
       lastUsedAt: now,
       createdAt: now,
@@ -319,7 +321,7 @@ export async function verifyOtpAndLogin(
       profileCompleted: false,
       lastLoginAt: now,
     });
-    await UserSettings.create({ userId: user._id }).catch(() => {});
+    await UserSettings.create({ userId: user._id }).catch(() => { });
   } else {
     if (!user.isActive || user.accountStatus !== 'active') {
       throw new AppError('Account is suspended or deleted.', 403, 'ACCOUNT_UNAVAILABLE');
@@ -378,7 +380,7 @@ export async function verifyFirebaseAndLogin(
       profileCompleted: false,
       lastLoginAt: now,
     });
-    await UserSettings.create({ userId: user._id }).catch(() => {});
+    await UserSettings.create({ userId: user._id }).catch(() => { });
   } else {
     if (!user.isActive || user.accountStatus !== 'active') {
       throw new AppError('Account is suspended or deleted.', 403, 'ACCOUNT_UNAVAILABLE');
@@ -410,45 +412,79 @@ export async function rotateRefreshSession(
   user: IUser;
 }> {
   const payload = verifyRefreshToken(incomingRefreshToken);
+  const incomingHash = hashValue(incomingRefreshToken);
   const now = new Date();
 
   if (isDevMemoryMode()) {
-    const session = devAuthStore.sessions.get(payload.sessionId);
-    if (
-      !session ||
-      session.userId !== payload.sub ||
-      session.revoked ||
-      session.expiresAt < now
-    ) {
-      throw new AppError('Session expired. Please log in again.', 401, 'SESSION_EXPIRED');
-    }
-
-    if (!safeCompareHashes(hashValue(incomingRefreshToken), session.refreshTokenHash)) {
-      session.revoked = true;
-      session.revokedAt = now;
-      throw new AppError('Session revoked due to token reuse.', 401, 'TOKEN_REUSE');
-    }
-
     const user = devAuthStore.users.get(payload.sub);
     if (!user || !user.isActive || user.accountStatus !== 'active') {
       throw new AppError('User account unavailable.', 401, 'UNAUTHORIZED');
     }
 
+    let session = devAuthStore.sessions.get(payload.sessionId);
+    if (session?.revoked) {
+      throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+    }
+
+    if (session) {
+      const matchesCurrent = safeCompareHashes(incomingHash, session.refreshTokenHash);
+      const matchesPrev = Boolean(
+        session.previousRefreshTokenHash &&
+          safeCompareHashes(incomingHash, session.previousRefreshTokenHash),
+      );
+      if (!matchesCurrent && !matchesPrev) {
+        throw new AppError('Invalid refresh token.', 401, 'INVALID_REFRESH_TOKEN');
+      }
+      const nextRefreshToken = signRefreshToken({
+        sub: user._id,
+        sessionId: session._id,
+        jti: generateRandomToken(16),
+      });
+      session.previousRefreshTokenHash = session.refreshTokenHash;
+      session.refreshTokenHash = hashValue(nextRefreshToken);
+      session.lastUsedAt = now;
+      session.expiresAt = PERSISTENT_SESSION_EXPIRES_AT;
+      if (meta.ip) session.ip = meta.ip;
+
+      const accessToken = signAccessToken({
+        sub: user._id,
+        role: user.role,
+        sessionId: session._id,
+      });
+
+      return {
+        accessToken,
+        refreshToken: nextRefreshToken,
+        profileCompleted: user.profileCompleted,
+        user: user as unknown as IUser,
+      };
+    }
+
+    // Recover session seamlessly after dev-memory server restart
+    const recoveredSessionId = payload.sessionId || devAuthStore.newId();
     const nextRefreshToken = signRefreshToken({
       sub: user._id,
-      sessionId: session._id,
+      sessionId: recoveredSessionId,
       jti: generateRandomToken(16),
     });
-
-    session.refreshTokenHash = hashValue(nextRefreshToken);
-    session.lastUsedAt = now;
-    session.expiresAt = new Date(now.getTime() + REFRESH_EXPIRY_MS);
-    if (meta.ip) session.ip = meta.ip;
+    session = {
+      _id: recoveredSessionId,
+      userId: user._id,
+      refreshTokenHash: hashValue(nextRefreshToken),
+      previousRefreshTokenHash: incomingHash,
+      deviceId: 'recovered-device',
+      ip: meta.ip,
+      expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
+      revoked: false,
+      lastUsedAt: now,
+      createdAt: now,
+    };
+    devAuthStore.sessions.set(recoveredSessionId, session);
 
     const accessToken = signAccessToken({
       sub: user._id,
       role: user.role,
-      sessionId: session._id,
+      sessionId: recoveredSessionId,
     });
 
     return {
@@ -459,46 +495,83 @@ export async function rotateRefreshSession(
     };
   }
 
+  const user = await User.findById(payload.sub);
+  if (!user || !user.isActive || user.accountStatus !== 'active') {
+    throw new AppError('User account unavailable.', 401, 'UNAUTHORIZED');
+  }
+
   const session = await Session.findOne({
     _id: payload.sessionId,
     userId: payload.sub,
   });
 
-  if (!session || session.revoked || session.expiresAt < now) {
-    throw new AppError('Session expired. Please log in again.', 401, 'SESSION_EXPIRED');
+  if (session?.revoked) {
+    throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
   }
 
-  const tokenMatches = safeCompareHashes(
-    hashValue(incomingRefreshToken),
-    session.refreshTokenHash,
-  );
-  if (!tokenMatches) {
-    session.revoked = true;
+  if (session) {
+    const matchesCurrent = safeCompareHashes(incomingHash, session.refreshTokenHash);
+    const matchesPrev = Boolean(
+      session.previousRefreshTokenHash &&
+        safeCompareHashes(incomingHash, session.previousRefreshTokenHash),
+    );
+    if (!matchesCurrent && !matchesPrev) {
+      throw new AppError('Invalid refresh token.', 401, 'INVALID_REFRESH_TOKEN');
+    }
+
+    const nextRefreshToken = signRefreshToken({
+      sub: String(user._id),
+      sessionId: String(session._id),
+      jti: generateRandomToken(16),
+    });
+
+    session.previousRefreshTokenHash = session.refreshTokenHash;
+    session.refreshTokenHash = hashValue(nextRefreshToken);
+    session.lastUsedAt = now;
+    session.expiresAt = PERSISTENT_SESSION_EXPIRES_AT;
+    if (meta.ip) session.ip = meta.ip;
     await session.save();
-    throw new AppError('Session revoked due to token reuse.', 401, 'TOKEN_REUSE');
+
+    const accessToken = signAccessToken({
+      sub: String(user._id),
+      role: user.role,
+      sessionId: String(session._id),
+    });
+
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
+      profileCompleted: Boolean(user.profileCompleted),
+      user,
+    };
   }
 
-  const user = await User.findById(payload.sub);
-  if (!user || !user.isActive) {
-    throw new AppError('User account unavailable.', 401, 'UNAUTHORIZED');
-  }
-
+  // Recover seamlessly if the verified user is active and session doc is missing
+  const newSessionId = mongoose.isValidObjectId(payload.sessionId)
+    ? new Types.ObjectId(payload.sessionId)
+    : new Types.ObjectId();
   const nextRefreshToken = signRefreshToken({
     sub: String(user._id),
-    sessionId: String(session._id),
+    sessionId: String(newSessionId),
     jti: generateRandomToken(16),
   });
 
-  session.refreshTokenHash = hashValue(nextRefreshToken);
-  session.lastUsedAt = now;
-  session.expiresAt = new Date(now.getTime() + REFRESH_EXPIRY_MS);
-  if (meta.ip) session.ip = meta.ip;
-  await session.save();
+  await Session.create({
+    _id: newSessionId,
+    userId: user._id,
+    refreshTokenHash: hashValue(nextRefreshToken),
+    previousRefreshTokenHash: incomingHash,
+    deviceId: 'recovered-device',
+    ip: meta.ip,
+    expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
+    revoked: false,
+    lastUsedAt: now,
+  });
 
   const accessToken = signAccessToken({
     sub: String(user._id),
     role: user.role,
-    sessionId: String(session._id),
+    sessionId: String(newSessionId),
   });
 
   return {
@@ -507,6 +580,322 @@ export async function rotateRefreshSession(
     profileCompleted: Boolean(user.profileCompleted),
     user,
   };
+}
+
+export interface AdminSessionUserPayload {
+  id: string;
+  email: string;
+  name: string;
+  userRole: 'admin' | 'teacher';
+  adminRole: string;
+  profileCompleted: boolean;
+  teacherVerificationStatus: 'pending' | 'approved' | 'rejected';
+  avatarUrl: string;
+  teacherProfile?: IUser['teacherProfile'];
+}
+
+function formatAdminSessionUser(
+  user: {
+    _id: unknown;
+    email?: string;
+    name?: string;
+    role: string;
+    adminRole?: string;
+    profileCompleted?: boolean;
+    teacherVerificationStatus?: string;
+    teacherProfile?: IUser['teacherProfile'];
+  },
+): AdminSessionUserPayload {
+  const userRole = user.role === 'teacher' ? 'teacher' : 'admin';
+  const adminRole =
+    userRole === 'teacher' ? 'teacher' : (user.adminRole ?? 'super_admin');
+  const teacherVerificationStatus =
+    userRole === 'teacher'
+      ? ((user.teacherVerificationStatus ?? 'pending') as
+          | 'pending'
+          | 'approved'
+          | 'rejected')
+      : 'approved';
+  return {
+    id: String(user._id),
+    email: user.email ?? '',
+    name: user.name ?? (userRole === 'teacher' ? 'Instructor' : 'Super Admin'),
+    userRole,
+    adminRole,
+    profileCompleted: Boolean(user.profileCompleted),
+    teacherVerificationStatus,
+    avatarUrl: user.teacherProfile?.avatarUrl ?? '',
+    teacherProfile: user.teacherProfile,
+  };
+}
+
+/**
+ * Issues a persistent Admin/Teacher session (never auto-expires; does not revoke
+ * other open browser tabs/devices for the same admin/teacher).
+ */
+export async function issuePersistentAdminSession(
+  user: { id: string; role: 'admin' | 'teacher' },
+  meta: SessionMeta,
+): Promise<{ accessToken: string; refreshToken: string; sessionId: string }> {
+  const now = new Date();
+
+  if (isDevMemoryMode()) {
+    const sessionId = devAuthStore.newId();
+    const refreshToken = signRefreshToken({
+      sub: user.id,
+      sessionId,
+      jti: generateRandomToken(16),
+    });
+
+    devAuthStore.sessions.set(sessionId, {
+      _id: sessionId,
+      userId: user.id,
+      refreshTokenHash: hashValue(refreshToken),
+      deviceId: meta.deviceId,
+      deviceName: meta.deviceName,
+      platform: meta.platform,
+      ip: meta.ip,
+      expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
+      revoked: false,
+      lastUsedAt: now,
+      createdAt: now,
+    });
+
+    const accessToken = signAdminAccessToken({
+      sub: user.id,
+      role: user.role,
+      sessionId,
+    });
+
+    return { accessToken, refreshToken, sessionId };
+  }
+
+  const sessionId = new Types.ObjectId();
+  const refreshToken = signRefreshToken({
+    sub: user.id,
+    sessionId: String(sessionId),
+    jti: generateRandomToken(16),
+  });
+
+  await Session.create({
+    _id: sessionId,
+    userId: user.id,
+    refreshTokenHash: hashValue(refreshToken),
+    deviceId: meta.deviceId,
+    deviceName: meta.deviceName,
+    platform: meta.platform,
+    ip: meta.ip,
+    expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
+    revoked: false,
+    lastUsedAt: now,
+  });
+
+  const accessToken = signAdminAccessToken({
+    sub: user.id,
+    role: user.role,
+    sessionId: String(sessionId),
+  });
+
+  return { accessToken, refreshToken, sessionId: String(sessionId) };
+}
+
+export async function rotateAdminRefreshSession(
+  incomingRefreshToken: string,
+  meta: { ip?: string | undefined },
+): Promise<{
+  accessToken: string;
+  refreshToken: string;
+  admin: AdminSessionUserPayload;
+}> {
+  const payload = verifyRefreshToken(incomingRefreshToken);
+  const incomingHash = hashValue(incomingRefreshToken);
+  const now = new Date();
+
+  if (isDevMemoryMode()) {
+    const devUser = devAuthStore.users.get(payload.sub);
+    if (
+      !devUser ||
+      !devUser.isActive ||
+      devUser.accountStatus !== 'active' ||
+      (devUser.role !== 'admin' && devUser.role !== 'teacher')
+    ) {
+      throw new AppError('Administrator account unavailable.', 401, 'ADMIN_UNAUTHORIZED');
+    }
+
+    let session = devAuthStore.sessions.get(payload.sessionId);
+    if (session?.revoked) {
+      throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+    }
+
+    if (session) {
+      const matchesCurrent = safeCompareHashes(incomingHash, session.refreshTokenHash);
+      const matchesPrev = Boolean(
+        session.previousRefreshTokenHash &&
+          safeCompareHashes(incomingHash, session.previousRefreshTokenHash),
+      );
+      if (!matchesCurrent && !matchesPrev) {
+        throw new AppError('Invalid refresh token.', 401, 'INVALID_REFRESH_TOKEN');
+      }
+
+      const nextRefreshToken = signRefreshToken({
+        sub: devUser._id,
+        sessionId: session._id,
+        jti: generateRandomToken(16),
+      });
+      session.previousRefreshTokenHash = session.refreshTokenHash;
+      session.refreshTokenHash = hashValue(nextRefreshToken);
+      session.lastUsedAt = now;
+      session.expiresAt = PERSISTENT_SESSION_EXPIRES_AT;
+      if (meta.ip) session.ip = meta.ip;
+
+      const userRole = devUser.role === 'teacher' ? 'teacher' : 'admin';
+      const accessToken = signAdminAccessToken({
+        sub: devUser._id,
+        role: userRole,
+        sessionId: session._id,
+      });
+
+      return {
+        accessToken,
+        refreshToken: nextRefreshToken,
+        admin: formatAdminSessionUser(devUser),
+      };
+    }
+
+    // Recover seamlessly across dev-memory server restart
+    const recoveredId = payload.sessionId || devAuthStore.newId();
+    const nextRefreshToken = signRefreshToken({
+      sub: devUser._id,
+      sessionId: recoveredId,
+      jti: generateRandomToken(16),
+    });
+    session = {
+      _id: recoveredId,
+      userId: devUser._id,
+      refreshTokenHash: hashValue(nextRefreshToken),
+      previousRefreshTokenHash: incomingHash,
+      deviceId: 'admin-web-recovered',
+      platform: 'web',
+      ip: meta.ip,
+      expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
+      revoked: false,
+      lastUsedAt: now,
+      createdAt: now,
+    };
+    devAuthStore.sessions.set(recoveredId, session);
+
+    const userRole = devUser.role === 'teacher' ? 'teacher' : 'admin';
+    const accessToken = signAdminAccessToken({
+      sub: devUser._id,
+      role: userRole,
+      sessionId: recoveredId,
+    });
+
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
+      admin: formatAdminSessionUser(devUser),
+    };
+  }
+
+  const user = await User.findById(payload.sub);
+  if (
+    !user ||
+    !user.isActive ||
+    user.accountStatus !== 'active' ||
+    (user.role !== 'admin' && user.role !== 'teacher')
+  ) {
+    throw new AppError('Administrator account unavailable.', 401, 'ADMIN_UNAUTHORIZED');
+  }
+
+  const session = await Session.findOne({
+    _id: payload.sessionId,
+    userId: payload.sub,
+  });
+
+  if (session?.revoked) {
+    throw new AppError('Session was logged out.', 401, 'SESSION_REVOKED');
+  }
+
+  const userRole = user.role === 'teacher' ? 'teacher' : 'admin';
+
+  if (session) {
+    const matchesCurrent = safeCompareHashes(incomingHash, session.refreshTokenHash);
+    const matchesPrev = Boolean(
+      session.previousRefreshTokenHash &&
+        safeCompareHashes(incomingHash, session.previousRefreshTokenHash),
+    );
+    if (!matchesCurrent && !matchesPrev) {
+      throw new AppError('Invalid refresh token.', 401, 'INVALID_REFRESH_TOKEN');
+    }
+
+    const nextRefreshToken = signRefreshToken({
+      sub: String(user._id),
+      sessionId: String(session._id),
+      jti: generateRandomToken(16),
+    });
+
+    session.previousRefreshTokenHash = session.refreshTokenHash;
+    session.refreshTokenHash = hashValue(nextRefreshToken);
+    session.lastUsedAt = now;
+    session.expiresAt = PERSISTENT_SESSION_EXPIRES_AT;
+    if (meta.ip) session.ip = meta.ip;
+    await session.save();
+
+    const accessToken = signAdminAccessToken({
+      sub: String(user._id),
+      role: userRole,
+      sessionId: String(session._id),
+    });
+
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
+      admin: formatAdminSessionUser(user),
+    };
+  }
+
+  const newSessionId = mongoose.isValidObjectId(payload.sessionId)
+    ? new Types.ObjectId(payload.sessionId)
+    : new Types.ObjectId();
+  const nextRefreshToken = signRefreshToken({
+    sub: String(user._id),
+    sessionId: String(newSessionId),
+    jti: generateRandomToken(16),
+  });
+
+  await Session.create({
+    _id: newSessionId,
+    userId: user._id,
+    refreshTokenHash: hashValue(nextRefreshToken),
+    previousRefreshTokenHash: incomingHash,
+    deviceId: 'admin-web-recovered',
+    platform: 'web',
+    ip: meta.ip,
+    expiresAt: PERSISTENT_SESSION_EXPIRES_AT,
+    revoked: false,
+    lastUsedAt: now,
+  });
+
+  const accessToken = signAdminAccessToken({
+    sub: String(user._id),
+    role: userRole,
+    sessionId: String(newSessionId),
+  });
+
+  return {
+    accessToken,
+    refreshToken: nextRefreshToken,
+    admin: formatAdminSessionUser(user),
+  };
+}
+
+export async function revokeAdminSession(
+  userId: string,
+  sessionId?: string,
+): Promise<void> {
+  if (!userId || !sessionId) return;
+  await revokeCurrentSession(userId, sessionId);
 }
 
 export async function revokeCurrentSession(
@@ -548,16 +937,14 @@ export async function revokeAllUserSessions(userId: string): Promise<void> {
 
 export async function listActiveUserSessions(userId: string) {
   if (isDevMemoryMode()) {
-    const now = new Date();
     return [...devAuthStore.sessions.values()]
-      .filter((s) => s.userId === userId && !s.revoked && s.expiresAt > now)
+      .filter((s) => s.userId === userId && !s.revoked)
       .sort((a, b) => b.lastUsedAt.getTime() - a.lastUsedAt.getTime());
   }
 
   return Session.find({
     userId,
     revoked: false,
-    expiresAt: { $gt: new Date() },
   })
     .select('deviceId deviceName platform lastUsedAt createdAt expiresAt')
     .sort({ lastUsedAt: -1 })

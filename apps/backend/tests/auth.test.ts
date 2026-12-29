@@ -6,7 +6,9 @@ import { OtpRequest, Session, StudentProfile, User, UserSettings } from '../src/
 import { firebaseVerifier } from '../src/services/firebase.service';
 import { smsProvider } from '../src/services/sms.service';
 import { generateOtpCode, hashValue, safeCompareHashes } from '../src/utils/crypto';
-import { signAccessToken, signRefreshToken, verifyAccessToken } from '../src/utils/jwt';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { signAccessToken, signAdminAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken } from '../src/utils/jwt';
 
 async function requestJson(
   server: http.Server,
@@ -247,7 +249,63 @@ describe('Auth, Session, OTP Security & Data Isolation', () => {
     }
   });
 
-  it('rotates refresh token and revokes session on token reuse', async () => {
+  it('issues non-expiring refresh tokens (no exp claim)', () => {
+    const refreshToken = signRefreshToken({
+      sub: 'user-123',
+      sessionId: 'sess-123',
+      jti: 'jti-forever',
+    });
+    const decoded = verifyRefreshToken(refreshToken) as unknown as Record<string, unknown>;
+    assert.equal(decoded.sub, 'user-123');
+    assert.equal(decoded.exp, undefined);
+  });
+
+  it('issues non-expiring access/admin tokens and accepts legacy expired exp claims while rejecting tampered signatures', () => {
+    const accessToken = signAccessToken({
+      sub: 'user-123',
+      role: 'student',
+      sessionId: 'sess-access-1',
+    });
+    const adminToken = signAdminAccessToken({
+      sub: 'admin-123',
+      role: 'admin',
+      sessionId: 'sess-admin-1',
+    });
+
+    const decodedAccess = verifyAccessToken(accessToken) as unknown as Record<string, unknown>;
+    const decodedAdmin = verifyAccessToken(adminToken) as unknown as Record<string, unknown>;
+    assert.equal(decodedAccess.exp, undefined);
+    assert.equal(decodedAdmin.exp, undefined);
+
+    // Simulate a legacy token that already passed its old 15m exp claim
+    const legacyExpiredAccess = jwt.sign(
+      {
+        sub: 'admin-123',
+        role: 'admin',
+        sessionId: 'sess-legacy-1',
+        type: 'access',
+        exp: Math.floor(Date.now() / 1000) - 3600,
+      },
+      process.env.JWT_ACCESS_SECRET || 'dev-only-access-secret-change-in-env',
+    );
+    const legacyExpiredRefresh = jwt.sign(
+      {
+        sub: 'admin-123',
+        sessionId: 'sess-legacy-1',
+        jti: 'jti-legacy',
+        type: 'refresh',
+        exp: Math.floor(Date.now() / 1000) - 3600,
+      },
+      process.env.JWT_REFRESH_SECRET || 'dev-only-refresh-secret-change-in-env',
+    );
+    assert.equal(verifyAccessToken(legacyExpiredAccess).sub, 'admin-123');
+    assert.equal(verifyRefreshToken(legacyExpiredRefresh).sub, 'admin-123');
+
+    // Tampered token must still be rejected
+    assert.throws(() => verifyAccessToken(`${accessToken}tampered`));
+  });
+
+  it('renews persistent session even past expiresAt, tolerates previous token retry, and only rejects after explicit logout', async () => {
     const app = createApp();
     const server = app.listen(0);
     const userId = '507f1f77bcf86cd799439044';
@@ -259,11 +317,20 @@ describe('Auth, Session, OTP Security & Data Isolation', () => {
     });
 
     try {
-      const sessionDoc = {
+      const sessionDoc: {
+        _id: string;
+        userId: string;
+        refreshTokenHash: string;
+        previousRefreshTokenHash?: string;
+        expiresAt: Date;
+        revoked: boolean;
+        lastUsedAt: Date;
+        save: () => Promise<typeof sessionDoc>;
+      } = {
         _id: sessionId,
         userId,
         refreshTokenHash: hashValue(initialRefresh),
-        expiresAt: new Date(Date.now() + 60_000),
+        expiresAt: new Date(Date.now() - 60_000), // intentionally in the past
         revoked: false,
         lastUsedAt: new Date(),
         save: async () => sessionDoc,
@@ -278,6 +345,7 @@ describe('Auth, Session, OTP Security & Data Isolation', () => {
         profileCompleted: true,
       }));
 
+      // 1. Refresh succeeds even when expiresAt is in the past
       const rotateRes = await requestJson(
         server,
         'POST',
@@ -285,18 +353,160 @@ describe('Auth, Session, OTP Security & Data Isolation', () => {
         { refreshToken: initialRefresh },
       );
       assert.equal(rotateRes.status, 200);
-      const rotated = rotateRes.data.data as { refreshToken: string };
+      const rotated = rotateRes.data.data as {
+        accessToken: string;
+        refreshToken: string;
+      };
       assert.notEqual(rotated.refreshToken, initialRefresh);
+      assert.equal(sessionDoc.revoked, false);
 
-      // Replaying old refresh token triggers reuse detection and revokes session
-      const reuseRes = await requestJson(
+      // 2. Retrying the immediately previous refresh token succeeds without revoking
+      const graceRes = await requestJson(
         server,
         'POST',
         '/api/v1/auth/refresh',
         { refreshToken: initialRefresh },
       );
-      assert.equal(reuseRes.status, 401);
-      assert.equal(sessionDoc.revoked, true);
+      assert.equal(graceRes.status, 200);
+      const graceData = graceRes.data.data as { refreshToken: string };
+      assert.equal(sessionDoc.revoked, false);
+
+      // 3. Explicit logout revokes the session; subsequent refresh is rejected
+      sessionDoc.revoked = true;
+      const afterLogoutRes = await requestJson(
+        server,
+        'POST',
+        '/api/v1/auth/refresh',
+        { refreshToken: graceData.refreshToken },
+      );
+      assert.equal(afterLogoutRes.status, 401);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('supports persistent Admin/Teacher login, refresh with grace retry, and explicit logout revocation', async () => {
+    const app = createApp();
+    const server = app.listen(0);
+    const adminId = '507f1f77bcf86cd799439066';
+    const passwordHash = await bcrypt.hash('StrongPass123!', 4);
+    let storedSession: {
+      _id: string;
+      userId: string;
+      refreshTokenHash: string;
+      previousRefreshTokenHash?: string;
+      expiresAt: Date;
+      revoked: boolean;
+      lastUsedAt: Date;
+      save: () => Promise<unknown>;
+    } | null = null;
+
+    try {
+      mock.method(User, 'countDocuments', async () => 1);
+      mock.method(User, 'findOne', () => ({
+        select: async () => ({
+          _id: adminId,
+          email: 'admin@pranavone.in',
+          passwordHash,
+          name: 'Super Admin',
+          role: 'admin',
+          adminRole: 'super_admin',
+          isActive: true,
+          accountStatus: 'active',
+          profileCompleted: true,
+          save: async () => ({}),
+        }),
+      }));
+      mock.method(User, 'findById', async () => ({
+        _id: adminId,
+        email: 'admin@pranavone.in',
+        name: 'Super Admin',
+        role: 'admin',
+        adminRole: 'super_admin',
+        isActive: true,
+        accountStatus: 'active',
+        profileCompleted: true,
+      }));
+      mock.method(Session, 'create', async (doc: Record<string, unknown>) => {
+        storedSession = {
+          _id: String(doc._id),
+          userId: String(doc.userId),
+          refreshTokenHash: String(doc.refreshTokenHash),
+          expiresAt: doc.expiresAt as Date,
+          revoked: false,
+          lastUsedAt: new Date(),
+          save: async () => storedSession,
+        };
+        return storedSession;
+      });
+      mock.method(Session, 'findOne', async () => storedSession);
+      mock.method(Session, 'updateOne', async (_f: unknown, update: { $set?: { revoked?: boolean } }) => {
+        if (storedSession && update.$set?.revoked) {
+          storedSession.revoked = true;
+        }
+        return { modifiedCount: 1 };
+      });
+
+      const loginRes = await requestJson(
+        server,
+        'POST',
+        '/api/v1/admin/auth/login',
+        { email: 'admin@pranavone.in', password: 'StrongPass123!' },
+      );
+      assert.equal(loginRes.status, 200);
+      const loginData = loginRes.data.data as {
+        accessToken: string;
+        refreshToken: string;
+      };
+      assert.ok(loginData.accessToken);
+      assert.ok(loginData.refreshToken);
+      assert.equal(
+        (verifyRefreshToken(loginData.refreshToken) as unknown as Record<string, unknown>).exp,
+        undefined,
+      );
+
+      // Refresh succeeds and rotates token
+      const refreshRes = await requestJson(
+        server,
+        'POST',
+        '/api/v1/admin/auth/refresh',
+        { refreshToken: loginData.refreshToken },
+      );
+      assert.equal(refreshRes.status, 200);
+      const refreshData = refreshRes.data.data as {
+        accessToken: string;
+        refreshToken: string;
+      };
+      assert.notEqual(refreshData.refreshToken, loginData.refreshToken);
+
+      // Previous refresh token still accepted (concurrent tab grace)
+      const graceRes = await requestJson(
+        server,
+        'POST',
+        '/api/v1/admin/auth/refresh',
+        { refreshToken: loginData.refreshToken },
+      );
+      assert.equal(graceRes.status, 200);
+      const graceData = graceRes.data.data as { refreshToken: string };
+
+      // Explicit logout revokes session
+      const logoutRes = await requestJson(
+        server,
+        'POST',
+        '/api/v1/admin/auth/logout',
+        {},
+        { authorization: `Bearer ${refreshData.accessToken}` },
+      );
+      assert.equal(logoutRes.status, 200);
+
+      // Refresh after explicit logout fails
+      const afterLogoutRes = await requestJson(
+        server,
+        'POST',
+        '/api/v1/admin/auth/refresh',
+        { refreshToken: graceData.refreshToken },
+      );
+      assert.equal(afterLogoutRes.status, 401);
     } finally {
       server.close();
     }

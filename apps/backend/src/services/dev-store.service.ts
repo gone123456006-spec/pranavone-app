@@ -17,6 +17,7 @@ import type {
   NotificationCampaignType,
 } from '../models/notification-campaign.model';
 import type { AppUpdateMode } from '../models/app-config.model';
+import type { IUploadJobPdf, UploadJobStatus } from '../models/upload-job.model';
 
 interface DevOtpEntry {
   phone: string;
@@ -69,6 +70,7 @@ export interface DevSessionEntry {
   _id: string;
   userId: string;
   refreshTokenHash: string;
+  previousRefreshTokenHash?: string;
   deviceId: string;
   deviceName?: string;
   platform?: string;
@@ -143,6 +145,15 @@ export interface DevLessonEntry {
   thumbnailUrl?: string;
   pdfResources: ILessonPdfResource[];
   durationText: string;
+  fileSizeBytes?: number;
+  originalFileSizeBytes?: number;
+  compressionSavedBytes?: number;
+  compressionPercent?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+  videoBitrateKbps?: number;
+  videoCodec?: string;
+  videoFormat?: string;
   isPublished: boolean;
   isLiveRecording: boolean;
   createdAt: Date;
@@ -223,6 +234,57 @@ export interface DevAppConfigEntry {
   updateMessage: string;
   playStoreUrl: string;
   appStoreUrl: string;
+  updatedAt: Date;
+}
+
+export interface DevUploadJobEntry {
+  _id: string;
+  ownerId: string;
+  ownerRole: 'admin' | 'teacher';
+  ownerName: string;
+  clientUploadKey: string;
+  courseId: string;
+  courseTitle: string;
+  sectionId?: string;
+  chapterId?: string;
+  editingLessonId?: string;
+  lessonId?: string;
+  lessonOrder?: number;
+  title: string;
+  description: string;
+  teacherName: string;
+  durationText: string;
+  isPublished: boolean;
+  thumbnailKey?: string;
+  thumbnailUrl?: string;
+  pdfResources: IUploadJobPdf[];
+  fileName: string;
+  mimeType: string;
+  totalBytes: number;
+  originalFileSizeBytes?: number;
+  compressionSavedBytes?: number;
+  compressionPercent?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+  videoBitrateKbps?: number;
+  videoCodec?: string;
+  videoFormat?: string;
+  chunkSize: number;
+  totalChunks: number;
+  uploadedChunks: number[];
+  uploadedBytes: number;
+  progress: number;
+  stagingPrefix: string;
+  finalVideoKey?: string;
+  finalVideoUrl?: string;
+  status: UploadJobStatus;
+  statusMessage: string;
+  errorMessage?: string;
+  retryCount: number;
+  lastActivityAt: Date;
+  completedAt?: Date;
+  cancelledAt?: Date;
+  createdAt: Date;
   updatedAt: Date;
 }
 
@@ -326,6 +388,7 @@ export const devAuthStore = {
   enrollments: new Map<string, DevEnrollmentEntry>(),
   campaigns: new Map<string, DevCampaignEntry>(),
   notifications: new Map<string, DevNotificationEntry>(),
+  uploadJobs: new Map<string, DevUploadJobEntry>(),
   auditLogs: [] as DevAuditEntry[],
   appConfig: {
     androidVersion: '1.0.0',

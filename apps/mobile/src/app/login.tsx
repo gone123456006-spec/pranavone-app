@@ -141,88 +141,88 @@ export default function LoginScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-          {/* Top Section: Illustration */}
-          <View style={styles.topSection}>
-            <View style={[styles.illustrationWrap, { paddingTop: insets.top }]}>
-              <View style={[styles.illustrationTopFill, { height: insets.top }]} />
-              <StudyIllustration width={width} />
-            </View>
+        {/* Top Section: Illustration */}
+        <View style={styles.topSection}>
+          <View style={[styles.illustrationWrap, { paddingTop: insets.top }]}>
+            <View style={[styles.illustrationTopFill, { height: insets.top }]} />
+            <StudyIllustration width={width} />
+          </View>
+        </View>
+
+        {/* Center Form Section */}
+        <View style={styles.body}>
+          <View style={styles.titleBlock}>
+            <Text style={styles.welcomeText}>{t.welcome}</Text>
+            <Text style={styles.brandTitle}>{t.toPranavone}</Text>
+            <Text style={styles.tagline}>{t.loginTagline}</Text>
           </View>
 
-          {/* Center Form Section */}
-          <View style={styles.body}>
-            <View style={styles.titleBlock}>
-              <Text style={styles.welcomeText}>{t.welcome}</Text>
-              <Text style={styles.brandTitle}>{t.toPranavone}</Text>
-              <Text style={styles.tagline}>{t.loginTagline}</Text>
-            </View>
-
+          <View
+            style={styles.inputContainer}
+            onTouchStart={(e) => e.stopPropagation()}>
             <View
-              style={styles.inputContainer}
-              onTouchStart={(e) => e.stopPropagation()}>
-              <View
-                style={[
-                  styles.inputBox,
-                  focused && styles.inputBoxFocused,
-                  error ? styles.inputBoxError : null,
-                ]}>
-                <View style={styles.countryPrefix}>
-                  <Text style={styles.countryText}>IN +91</Text>
-                  <ChevronDown size={14} color="#4B5563" />
-                </View>
-
-                <TextInput
-                  style={styles.input}
-                  placeholder={t.mobilePlaceholder}
-                  placeholderTextColor="#9CA3AF"
-                  keyboardType="phone-pad"
-                  returnKeyType="done"
-                  maxLength={10}
-                  value={phone}
-                  onFocus={() => setFocused(true)}
-                  onBlur={() => setFocused(false)}
-                  onSubmitEditing={handleContinue}
-                  onChangeText={(text) => {
-                    const cleaned = text.replace(/\D/g, '').slice(0, 10);
-                    setPhone(cleaned);
-                    if (error) setError('');
-                    if (cleaned.length === 10) {
-                      void submitPhone(cleaned);
-                    }
-                  }}
-                />
+              style={[
+                styles.inputBox,
+                focused && styles.inputBoxFocused,
+                error ? styles.inputBoxError : null,
+              ]}>
+              <View style={styles.countryPrefix}>
+                <Text style={styles.countryText}>IN +91</Text>
+                <ChevronDown size={14} color="#4B5563" />
               </View>
 
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+              <TextInput
+                style={styles.input}
+                placeholder={t.mobilePlaceholder}
+                placeholderTextColor="#9CA3AF"
+                keyboardType="phone-pad"
+                returnKeyType="done"
+                maxLength={10}
+                value={phone}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onSubmitEditing={handleContinue}
+                onChangeText={(text) => {
+                  const cleaned = text.replace(/\D/g, '').slice(0, 10);
+                  setPhone(cleaned);
+                  if (error) setError('');
+                  if (cleaned.length === 10) {
+                    void submitPhone(cleaned);
+                  }
+                }}
+              />
             </View>
-          </View>
 
-          {/* Bottom CTA & Legal */}
-          <View style={styles.footer}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Continue"
-              disabled={loading}
-              android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
-              style={({ pressed }) => [
-                styles.continueButton,
-                (!isValid || loading) && styles.continueButtonDisabled,
-                pressed && isValid && !loading && styles.pressed,
-              ]}
-              onPress={() => void handleContinue()}>
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.continueText}>Continue</Text>
-              )}
-            </Pressable>
-
-            <Text style={styles.legalText}>
-              By Continuing you agree to our{' '}
-              <Text style={styles.legalLink}>Terms of Use &amp; Privacy Policy</Text>
-            </Text>
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
-        </ScrollView>
+        </View>
+
+        {/* Bottom CTA & Legal */}
+        <View style={styles.footer}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Continue"
+            disabled={loading}
+            android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
+            style={({ pressed }) => [
+              styles.continueButton,
+              (!isValid || loading) && styles.continueButtonDisabled,
+              pressed && isValid && !loading && styles.pressed,
+            ]}
+            onPress={() => void handleContinue()}>
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.continueText}>Continue</Text>
+            )}
+          </Pressable>
+
+          <Text style={styles.legalText}>
+            By Continuing you agree to our{' '}
+            <Text style={styles.legalLink}>Terms of Use &amp; Privacy Policy</Text>
+          </Text>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }

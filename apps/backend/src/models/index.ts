@@ -51,3 +51,9 @@ export {
   type ILessonPdfResource,
 } from './lesson.model';
 export { Batch, type IBatch } from './batch.model';
+export {
+  UploadJob,
+  type IUploadJob,
+  type IUploadJobPdf,
+  type UploadJobStatus,
+} from './upload-job.model';

@@ -37,7 +37,7 @@ const envSchema = z.object({
 
   JWT_ACCESS_SECRET: optionalNonEmpty,
   JWT_REFRESH_SECRET: optionalNonEmpty,
-  JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
+  JWT_ACCESS_EXPIRES_IN: z.string().default('30d'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('365d'),
 
   FIREBASE_PROJECT_ID: optionalNonEmpty,

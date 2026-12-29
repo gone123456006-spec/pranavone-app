@@ -21,15 +21,41 @@ import {
   User,
   type AdminRole,
 } from '../models';
+import {
+  issuePersistentAdminSession,
+  revokeAdminSession,
+  rotateAdminRefreshSession,
+} from '../services/auth.service';
 import { devAuthStore } from '../services/dev-store.service';
 import { firebaseVerifier } from '../services/firebase.service';
 import {
-  signAccessToken,
   signAdminMfaChallengeToken,
   verifyAdminMfaChallengeToken,
 } from '../utils/jwt';
 
 const ADMIN_COOKIE = 'admin_access_token';
+const ADMIN_REFRESH_COOKIE = 'admin_refresh_token';
+const ADMIN_COOKIE_MAX_AGE = 10 * 365 * 24 * 60 * 60 * 1000;
+
+function setAdminAuthCookies(
+  res: Response,
+  accessToken: string,
+  refreshToken: string,
+): void {
+  const isProd = env.NODE_ENV === 'production';
+  res.cookie(ADMIN_COOKIE, accessToken, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    maxAge: ADMIN_COOKIE_MAX_AGE,
+  });
+  res.cookie(ADMIN_REFRESH_COOKIE, refreshToken, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    maxAge: ADMIN_COOKIE_MAX_AGE,
+  });
+}
 
 function compareSemver(a = '0.0.0', b = '0.0.0'): number {
   const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
@@ -159,24 +185,18 @@ export async function teacherRegisterHandler(
       lastLoginAt: new Date(),
     });
 
-    const sessionId = devAuthStore.newId();
-    const accessToken = signAccessToken({
-      sub: String(created._id),
-      role: 'teacher',
-      sessionId,
-    });
+    const { accessToken, refreshToken } = await issuePersistentAdminSession(
+      { id: String(created._id), role: 'teacher' },
+      { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+    );
 
-    res.cookie(ADMIN_COOKIE, accessToken, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setAdminAuthCookies(res, accessToken, refreshToken);
 
     res.status(201).json({
       success: true,
       data: {
         accessToken,
+        refreshToken,
         admin: {
           id: String(created._id),
           email: created.email,
@@ -224,20 +244,18 @@ export async function teacherRegisterHandler(
     createdAt: now,
   });
 
-  const sessionId = devAuthStore.newId();
-  const accessToken = signAccessToken({ sub: id, role: 'teacher', sessionId });
+  const { accessToken, refreshToken } = await issuePersistentAdminSession(
+    { id, role: 'teacher' },
+    { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+  );
 
-  res.cookie(ADMIN_COOKIE, accessToken, {
-    httpOnly: true,
-    secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 24 * 60 * 60 * 1000,
-  });
+  setAdminAuthCookies(res, accessToken, refreshToken);
 
   res.status(201).json({
     success: true,
     data: {
       accessToken,
+      refreshToken,
       admin: {
         id,
         email: normalizedEmail,
@@ -340,24 +358,18 @@ export async function teacherGoogleAuthHandler(
     const userRole = user.role === 'teacher' ? 'teacher' : 'admin';
     const resolvedAdminRole: AdminRole =
       userRole === 'teacher' ? 'teacher' : user.adminRole ?? 'super_admin';
-    const sessionId = devAuthStore.newId();
-    const accessToken = signAccessToken({
-      sub: String(user._id),
-      role: userRole,
-      sessionId,
-    });
+    const { accessToken, refreshToken } = await issuePersistentAdminSession(
+      { id: String(user._id), role: userRole },
+      { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+    );
 
-    res.cookie(ADMIN_COOKIE, accessToken, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setAdminAuthCookies(res, accessToken, refreshToken);
 
     res.status(isNewAccount ? 201 : 200).json({
       success: true,
       data: {
         accessToken,
+        refreshToken,
         isNewAccount,
         admin: {
           id: String(user._id),
@@ -443,24 +455,18 @@ export async function teacherGoogleAuthHandler(
   const userRole = devUser.role === 'teacher' ? 'teacher' : 'admin';
   const resolvedAdminRole: AdminRole =
     userRole === 'teacher' ? 'teacher' : devUser.adminRole ?? 'super_admin';
-  const sessionId = devAuthStore.newId();
-  const accessToken = signAccessToken({
-    sub: devUser._id,
-    role: userRole,
-    sessionId,
-  });
+  const { accessToken, refreshToken } = await issuePersistentAdminSession(
+    { id: devUser._id, role: userRole },
+    { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+  );
 
-  res.cookie(ADMIN_COOKIE, accessToken, {
-    httpOnly: true,
-    secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 24 * 60 * 60 * 1000,
-  });
+  setAdminAuthCookies(res, accessToken, refreshToken);
 
   res.status(isNewAccount ? 201 : 200).json({
     success: true,
     data: {
       accessToken,
+      refreshToken,
       isNewAccount,
       admin: {
         id: devUser._id,
@@ -594,24 +600,18 @@ export async function adminCompleteGoogleHandler(
     await user.save();
 
     const resolvedAdminRole: AdminRole = user.adminRole ?? 'super_admin';
-    const sessionId = devAuthStore.newId();
-    const accessToken = signAccessToken({
-      sub: String(user._id),
-      role: 'admin',
-      sessionId,
-    });
+    const { accessToken, refreshToken } = await issuePersistentAdminSession(
+      { id: String(user._id), role: 'admin' },
+      { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+    );
 
-    res.cookie(ADMIN_COOKIE, accessToken, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setAdminAuthCookies(res, accessToken, refreshToken);
 
     res.status(200).json({
       success: true,
       data: {
         accessToken,
+        refreshToken,
         admin: {
           id: String(user._id),
           email: user.email,
@@ -655,24 +655,18 @@ export async function adminCompleteGoogleHandler(
   }
 
   const resolvedAdminRole: AdminRole = devAdmin.adminRole ?? 'super_admin';
-  const sessionId = devAuthStore.newId();
-  const accessToken = signAccessToken({
-    sub: devAdmin._id,
-    role: 'admin',
-    sessionId,
-  });
+  const { accessToken, refreshToken } = await issuePersistentAdminSession(
+    { id: devAdmin._id, role: 'admin' },
+    { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+  );
 
-  res.cookie(ADMIN_COOKIE, accessToken, {
-    httpOnly: true,
-    secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 24 * 60 * 60 * 1000,
-  });
+  setAdminAuthCookies(res, accessToken, refreshToken);
 
   res.status(200).json({
     success: true,
     data: {
       accessToken,
+      refreshToken,
       admin: {
         id: devAdmin._id,
         email: devAdmin.email,
@@ -716,24 +710,18 @@ export async function adminLoginHandler(
     const userRole = user.role === 'teacher' ? 'teacher' : 'admin';
     const resolvedAdminRole: AdminRole =
       userRole === 'teacher' ? 'teacher' : user.adminRole ?? 'super_admin';
-    const sessionId = devAuthStore.newId();
-    const accessToken = signAccessToken({
-      sub: String(user._id),
-      role: userRole,
-      sessionId,
-    });
+    const { accessToken, refreshToken } = await issuePersistentAdminSession(
+      { id: String(user._id), role: userRole },
+      { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+    );
 
-    res.cookie(ADMIN_COOKIE, accessToken, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setAdminAuthCookies(res, accessToken, refreshToken);
 
     res.status(200).json({
       success: true,
       data: {
         accessToken,
+        refreshToken,
         admin: {
           id: String(user._id),
           email: user.email,
@@ -771,24 +759,18 @@ export async function adminLoginHandler(
   const userRole = devAdmin.role === 'teacher' ? 'teacher' : 'admin';
   const resolvedAdminRole: AdminRole =
     userRole === 'teacher' ? 'teacher' : devAdmin.adminRole ?? 'super_admin';
-  const sessionId = devAuthStore.newId();
-  const accessToken = signAccessToken({
-    sub: devAdmin._id,
-    role: userRole,
-    sessionId,
-  });
+  const { accessToken, refreshToken } = await issuePersistentAdminSession(
+    { id: devAdmin._id, role: userRole },
+    { deviceId: 'admin-web', platform: 'web', ip: req.ip },
+  );
 
-  res.cookie(ADMIN_COOKIE, accessToken, {
-    httpOnly: true,
-    secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 24 * 60 * 60 * 1000,
-  });
+  setAdminAuthCookies(res, accessToken, refreshToken);
 
   res.status(200).json({
     success: true,
     data: {
       accessToken,
+      refreshToken,
       admin: {
         id: devAdmin._id,
         email: devAdmin.email,
@@ -1126,12 +1108,43 @@ export async function verifyTeacherHandler(
   });
 }
 
+export async function adminRefreshHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const bodyToken = (req.body as { refreshToken?: string } | undefined)?.refreshToken;
+  const cookieToken = req.cookies?.[ADMIN_REFRESH_COOKIE] as string | undefined;
+  const token = bodyToken || cookieToken;
+
+  if (!token) {
+    throw new AppError('Refresh token is required.', 401, 'ADMIN_UNAUTHORIZED');
+  }
+
+  const result = await rotateAdminRefreshSession(token, { ip: req.ip });
+  setAdminAuthCookies(res, result.accessToken, result.refreshToken);
+
+  res.status(200).json({
+    success: true,
+    data: {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      admin: result.admin,
+    },
+  });
+}
+
 export async function adminLogoutHandler(
   req: AdminRequest,
   res: Response,
 ): Promise<void> {
+  if (req.adminUser) {
+    await revokeAdminSession(req.adminUser.id, req.adminUser.sessionId).catch(
+      () => {},
+    );
+  }
   await recordAdminAudit(req, 'ADMIN_LOGOUT', 'admin_session');
   res.clearCookie(ADMIN_COOKIE);
+  res.clearCookie(ADMIN_REFRESH_COOKIE);
   res.status(200).json({ success: true });
 }
 
