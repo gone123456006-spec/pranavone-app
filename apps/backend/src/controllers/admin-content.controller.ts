@@ -33,6 +33,7 @@ import {
   deleteMediaObject,
   getSignedReadUrl,
   type MediaFolder,
+  resolveMediaUrl,
   uploadBufferToObjectStore,
 } from '../services/storage.service';
 import {
@@ -137,9 +138,15 @@ export async function listAdminCoursesHandler(
     const items = courses.map((c) => {
       const cid = String(c._id);
       const cl = lessons.filter((l) => String(l.courseId) === cid);
+      const resolvedThumb = c.thumbnailKey
+        ? resolveMediaUrl(c.thumbnailKey)
+        : c.thumbnailUrl
+          ? resolveMediaUrl(c.thumbnailUrl)
+          : '';
       return {
         ...c,
         id: cid,
+        thumbnailUrl: resolvedThumb,
         lessonsCount: cl.length,
         pdfsCount: cl.reduce((sum, l) => sum + (l.pdfResources?.length ?? 0), 0),
       };
@@ -276,13 +283,31 @@ export async function getAdminCourseDetailHandler(
           id: String(ch._id),
           lessons: lessons
             .filter((l) => String(l.chapterId) === String(ch._id))
-            .map((l) => ({ ...l, id: String(l._id) })),
+            .map((l) => ({
+              ...l,
+              id: String(l._id),
+              thumbnailUrl: l.thumbnailKey
+                ? resolveMediaUrl(l.thumbnailKey)
+                : l.thumbnailUrl
+                  ? resolveMediaUrl(l.thumbnailUrl)
+                  : '',
+              videoUrl: l.videoUrl ? resolveMediaUrl(l.videoUrl) : l.videoUrl,
+            })),
         })),
     }));
 
+    const resolvedCourseThumb = course.thumbnailKey
+      ? resolveMediaUrl(course.thumbnailKey)
+      : course.thumbnailUrl
+        ? resolveMediaUrl(course.thumbnailUrl)
+        : '';
+
     res.status(200).json({
       success: true,
-      data: { course: { ...course, id: String(course._id) }, sections: hierarchy },
+      data: {
+        course: { ...course, id: String(course._id), thumbnailUrl: resolvedCourseThumb },
+        sections: hierarchy,
+      },
     });
     return;
   }

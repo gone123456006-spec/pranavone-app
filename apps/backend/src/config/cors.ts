@@ -7,7 +7,7 @@ import { env } from './env';
  */
 export function buildCorsOptions(): CorsOptions {
   const configured = env.CORS_ORIGIN.split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   if (configured.includes('*') || configured.length === 0) {
@@ -20,7 +20,8 @@ export function buildCorsOptions(): CorsOptions {
   return {
     origin: (origin, callback) => {
       // Mobile apps, curl, and server-to-server health pings do not send an Origin header.
-      if (!origin || configured.includes(origin)) {
+      const normalized = origin ? origin.replace(/\/+$/, '') : '';
+      if (!normalized || configured.includes(normalized)) {
         callback(null, true);
         return;
       }

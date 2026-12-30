@@ -85,6 +85,12 @@ export function resolvePublicBaseUrl(): string {
  * that issues a fresh signed URL (so links never expire in the database).
  */
 export function resolveMediaUrl(fileKey: string): string {
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(fileKey)) {
+    return fileKey.replace(
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i,
+      resolvePublicBaseUrl(),
+    );
+  }
   if (/^https?:\/\//.test(fileKey)) return fileKey;
   if (isFirebaseStorageEnabled()) {
     return `${resolvePublicBaseUrl()}/api/v1/media/public/${fileKey}`;

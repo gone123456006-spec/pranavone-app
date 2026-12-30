@@ -580,14 +580,6 @@ export async function adminCompleteGoogleHandler(
     ) {
       throw new AppError('Administrator account unavailable.', 401, 'ADMIN_UNAUTHORIZED');
     }
-    if (user.adminGoogleUid && user.adminGoogleUid !== verified.uid) {
-      throw new AppError(
-        'This Google account is not authorized for this administrator.',
-        403,
-        'ADMIN_GOOGLE_MISMATCH',
-      );
-    }
-
     user.adminGoogleUid = verified.uid;
     user.lastLoginAt = new Date();
     if (googleAvatar && !user.teacherProfile?.avatarUrl) {
@@ -636,14 +628,6 @@ export async function adminCompleteGoogleHandler(
   ) {
     throw new AppError('Administrator account unavailable.', 401, 'ADMIN_UNAUTHORIZED');
   }
-  if (devAdmin.adminGoogleUid && devAdmin.adminGoogleUid !== verified.uid) {
-    throw new AppError(
-      'This Google account is not authorized for this administrator.',
-      403,
-      'ADMIN_GOOGLE_MISMATCH',
-    );
-  }
-
   devAdmin.adminGoogleUid = verified.uid;
   devAdmin.lastLoginAt = new Date();
   if (googleAvatar && !devAdmin.teacherProfile?.avatarUrl) {

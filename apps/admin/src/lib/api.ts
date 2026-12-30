@@ -12,6 +12,46 @@ import { compressImageFile, compressVideoFile } from './media-compress';
 export const ADMIN_API_BASE =
   process.env.NEXT_PUBLIC_API_URL ?? 'https://pranavoneapp-api.onrender.com/api/v1';
 
+const ADMIN_API_ORIGIN = ADMIN_API_BASE.replace(/\/api\/v1\/?$/i, '');
+const MEDIA_URL_KEYS = new Set([
+  'thumbnailUrl',
+  'videoUrl',
+  'avatarUrl',
+  'fileUrl',
+  'imageUrl',
+  'publicUrl',
+  'finalVideoUrl',
+  'url',
+]);
+
+export function normalizeAdminMediaUrl(url: string): string {
+  if (!url) return url;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(url)) {
+    return url.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, ADMIN_API_ORIGIN);
+  }
+  return url;
+}
+
+function normalizeResponseMediaUrls(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      value[i] = normalizeResponseMediaUrls(value[i]);
+    }
+    return value;
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const [key, val] of Object.entries(record)) {
+      if (typeof val === 'string' && MEDIA_URL_KEYS.has(key)) {
+        record[key] = normalizeAdminMediaUrl(val);
+      } else if (val && typeof val === 'object') {
+        record[key] = normalizeResponseMediaUrls(val);
+      }
+    }
+  }
+  return value;
+}
+
 export const adminApi = axios.create({
   baseURL: ADMIN_API_BASE,
   withCredentials: true,
@@ -107,7 +147,12 @@ adminApi.interceptors.request.use((config) => {
 });
 
 adminApi.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (response.data && typeof response.data === 'object') {
+      normalizeResponseMediaUrls(response.data);
+    }
+    return response;
+  },
   async (error: unknown) => {
     if (!axios.isAxiosError(error)) {
       return Promise.reject(error);

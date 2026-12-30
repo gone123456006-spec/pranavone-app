@@ -437,7 +437,7 @@ describe('Admin RBAC, Authorization & Student Secret Redaction', () => {
     }
   });
 
-  it('requires admin email + password followed by Google verification and binds Google account', async () => {
+  it('requires admin email + password followed by Google verification with any valid Google account', async () => {
     const prevNodeEnv = env.NODE_ENV;
     (env as { NODE_ENV: string }).NODE_ENV = 'development';
     const app = createApp();
@@ -484,15 +484,15 @@ describe('Admin RBAC, Authorization & Student Secret Redaction', () => {
       assert.ok(completeData.accessToken);
       assert.equal(completeData.admin.adminRole, 'super_admin');
 
-      // Mismatched Google account must be rejected on subsequent login
+      // Subsequent login with another valid Google account after email+password also succeeds
       mock.restoreAll();
       mock.method(firebaseVerifier, 'verifyIdToken', async () => ({
-        uid: 'different-unauthorized-google-uid',
-        email: 'intruder@gmail.com',
+        uid: 'another-valid-google-uid',
+        email: 'owner2@gmail.com',
         emailVerified: true,
       }));
 
-      const mismatchRes = await requestJson(
+      const secondGoogleRes = await requestJson(
         server,
         'POST',
         '/api/v1/admin/auth/complete-google',
@@ -501,7 +501,13 @@ describe('Admin RBAC, Authorization & Student Secret Redaction', () => {
           idToken: 'valid-other-google-firebase-token-123456',
         },
       );
-      assert.equal(mismatchRes.status, 403);
+      assert.equal(secondGoogleRes.status, 200);
+      const secondData = secondGoogleRes.data.data as {
+        accessToken: string;
+        admin: { adminRole: string };
+      };
+      assert.ok(secondData.accessToken);
+      assert.equal(secondData.admin.adminRole, 'super_admin');
     } finally {
       (env as { NODE_ENV: string }).NODE_ENV = prevNodeEnv;
       server.close();
