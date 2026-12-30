@@ -326,145 +326,145 @@ export default function OtpScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-          {/* Top Section: Help (Left) + Illustration (Right) */}
-          <View style={styles.topSection}>
+        {/* Top Section: Help (Left) + Illustration (Right) */}
+        <View style={styles.topSection}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Help"
+            hitSlop={10}
+            style={({ pressed }) => [
+              styles.helpButton,
+              { top: insets.top + 14 },
+              pressed && styles.pressed,
+            ]}
+            onPress={() =>
+              Alert.alert(
+                'OTP Help',
+                'Enter the 6-digit verification code sent to your mobile number.',
+              )
+            }>
+            <HelpCircle size={15} color={BLUE} />
+            <Text style={styles.helpText}>Help</Text>
+          </Pressable>
+
+          <View style={[styles.illustrationWrap, { paddingTop: insets.top }]}>
+            <View style={[styles.illustrationTopFill, { height: insets.top }]} />
+            <ExperimentIllustration width={width} />
+          </View>
+        </View>
+
+        {/* Center OTP Content */}
+        <Animated.View
+          style={[
+            styles.body,
+            {
+              opacity: Animated.multiply(enterAnim, exitAnim),
+              transform: [
+                {
+                  translateY: enterAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [14, 0],
+                  }),
+                },
+              ],
+            },
+          ]}>
+          <Text style={styles.title}>
+            <Text style={styles.titleAccent}>OTP </Text>
+            <Text style={styles.titleVerification}>{t.verification}</Text>
+          </Text>
+
+          <View style={styles.subtitleRow}>
+            <Text style={styles.subtitle}>
+              {t.otpSubtitle} <Text style={styles.identifierText}>{identifier}</Text>
+            </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Help"
+              accessibilityLabel="Edit phone number"
               hitSlop={10}
-              style={({ pressed }) => [
-                styles.helpButton,
-                { top: insets.top + 14 },
-                pressed && styles.pressed,
-              ]}
-              onPress={() =>
-                Alert.alert(
-                  'OTP Help',
-                  'Enter the 6-digit verification code sent to your mobile number.',
-                )
-              }>
-              <HelpCircle size={15} color={BLUE} />
-              <Text style={styles.helpText}>Help</Text>
+              style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}
+              onPress={() => router.back()}>
+              <SquarePen size={16} color={BLUE} />
             </Pressable>
-
-            <View style={[styles.illustrationWrap, { paddingTop: insets.top }]}>
-              <View style={[styles.illustrationTopFill, { height: insets.top }]} />
-              <ExperimentIllustration width={width} />
-            </View>
           </View>
 
-          {/* Center OTP Content */}
+          {/* 6-digit OTP Boxes */}
           <Animated.View
-            style={[
-              styles.body,
-              {
-                opacity: Animated.multiply(enterAnim, exitAnim),
-                transform: [
-                  {
-                    translateY: enterAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [14, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}>
-            <Text style={styles.title}>
-              <Text style={styles.titleAccent}>OTP </Text>
-              <Text style={styles.titleVerification}>{t.verification}</Text>
-            </Text>
-
-            <View style={styles.subtitleRow}>
-              <Text style={styles.subtitle}>
-                {t.otpSubtitle} <Text style={styles.identifierText}>{identifier}</Text>
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Edit phone number"
-                hitSlop={10}
-                style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}
-                onPress={() => router.back()}>
-                <SquarePen size={16} color={BLUE} />
-              </Pressable>
-            </View>
-
-            {/* 6-digit OTP Boxes */}
-            <Animated.View
-              style={[styles.otpRow, { transform: [{ translateX: shakeAnim }] }]}
-              onTouchStart={(e) => e.stopPropagation()}>
-              {digits.map((digit, index) => (
-                <Animated.View
-                  key={index}
-                  style={{ transform: [{ scale: boxScaleAnims[index] ?? 1 }] }}>
-                  <TextInput
-                    ref={(ref) => {
-                      inputRefs.current[index] = ref;
-                    }}
-                    style={[
-                      styles.otpBox,
-                      focusedIndex === index && styles.otpBoxFocused,
-                      digit ? styles.otpBoxFilled : null,
-                      error ? styles.otpBoxError : null,
-                    ]}
-                    value={digit}
-                    onFocus={() => setFocusedIndex(index)}
-                    onChangeText={(text) => handleChangeDigit(text, index)}
-                    onKeyPress={({ nativeEvent }) =>
-                      handleKeyPress(nativeEvent.key, index)
-                    }
-                    keyboardType="number-pad"
-                    returnKeyType="done"
-                    onSubmitEditing={handleVerify}
-                    maxLength={OTP_LENGTH}
-                    autoComplete="sms-otp"
-                    textContentType="oneTimeCode"
-                    accessibilityLabel={`OTP digit ${index + 1} of ${OTP_LENGTH}`}
-                    selectionColor={BLUE}
-                    selectTextOnFocus
-                  />
-                </Animated.View>
-              ))}
-            </Animated.View>
-
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-            {/* Timer / Resend */}
-            <View style={styles.timerWrap}>
-              {secondsLeft > 0 ? (
-                <Text style={styles.timerText}>{formattedTimer}</Text>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Resend OTP"
-                  hitSlop={10}
-                  onPress={handleResend}>
-                  <Text style={styles.resendText}>Resend OTP</Text>
-                </Pressable>
-              )}
-            </View>
+            style={[styles.otpRow, { transform: [{ translateX: shakeAnim }] }]}
+            onTouchStart={(e) => e.stopPropagation()}>
+            {digits.map((digit, index) => (
+              <Animated.View
+                key={index}
+                style={{ transform: [{ scale: boxScaleAnims[index] ?? 1 }] }}>
+                <TextInput
+                  ref={(ref) => {
+                    inputRefs.current[index] = ref;
+                  }}
+                  style={[
+                    styles.otpBox,
+                    focusedIndex === index && styles.otpBoxFocused,
+                    digit ? styles.otpBoxFilled : null,
+                    error ? styles.otpBoxError : null,
+                  ]}
+                  value={digit}
+                  onFocus={() => setFocusedIndex(index)}
+                  onChangeText={(text) => handleChangeDigit(text, index)}
+                  onKeyPress={({ nativeEvent }) =>
+                    handleKeyPress(nativeEvent.key, index)
+                  }
+                  keyboardType="number-pad"
+                  returnKeyType="done"
+                  onSubmitEditing={handleVerify}
+                  maxLength={OTP_LENGTH}
+                  autoComplete="sms-otp"
+                  textContentType="oneTimeCode"
+                  accessibilityLabel={`OTP digit ${index + 1} of ${OTP_LENGTH}`}
+                  selectionColor={BLUE}
+                  selectTextOnFocus
+                />
+              </Animated.View>
+            ))}
           </Animated.View>
 
-          {/* Bottom Pill Button */}
-          <View style={styles.footer}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Verify and continue"
-              disabled={loading}
-              android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
-              style={({ pressed }) => [
-                styles.verifyButton,
-                (!isComplete || loading) && styles.verifyButtonDisabled,
-                pressed && isComplete && !loading && styles.pressed,
-              ]}
-              onPress={() => void handleVerify()}>
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.verifyButtonText}>Verify &amp; Continue</Text>
-              )}
-            </Pressable>
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+          {/* Timer / Resend */}
+          <View style={styles.timerWrap}>
+            {secondsLeft > 0 ? (
+              <Text style={styles.timerText}>{formattedTimer}</Text>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Resend OTP"
+                hitSlop={10}
+                onPress={handleResend}>
+                <Text style={styles.resendText}>Resend OTP</Text>
+              </Pressable>
+            )}
           </View>
-        </ScrollView>
+        </Animated.View>
+
+        {/* Bottom Pill Button */}
+        <View style={styles.footer}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Verify and continue"
+            disabled={loading}
+            android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
+            style={({ pressed }) => [
+              styles.verifyButton,
+              (!isComplete || loading) && styles.verifyButtonDisabled,
+              pressed && isComplete && !loading && styles.pressed,
+            ]}
+            onPress={() => void handleVerify()}>
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.verifyButtonText}>Verify &amp; Continue</Text>
+            )}
+          </Pressable>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }

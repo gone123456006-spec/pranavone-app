@@ -5,7 +5,6 @@ import { create } from 'zustand';
 import { ADMIN_API_BASE, adminApi, uploadMediaFile } from '@/lib/api';
 import {
   compressVideoFile,
-  formatFileSize,
   getVideoDurationText,
 } from '@/lib/media-compress';
 import {

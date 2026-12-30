@@ -175,10 +175,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const currentUser = get().user;
     const nextUser = currentUser
       ? {
-          ...currentUser,
-          name: name ?? currentUser.name,
-          profileCompleted: true,
-        }
+        ...currentUser,
+        name: name ?? currentUser.name,
+        profileCompleted: true,
+      }
       : null;
     void writeItem(PROFILE_KEY, JSON.stringify(profile));
     if (nextUser) {

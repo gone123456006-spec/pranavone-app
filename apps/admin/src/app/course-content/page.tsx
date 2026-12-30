@@ -121,7 +121,14 @@ function CourseContentInner() {
 
   const [uploadProgress, setUploadProgress] = useState<string>('');
   const [previewVideo, setPreviewVideo] = useState<LessonItem | null>(null);
-  const [previewSignedUrl, setPreviewSignedUrl] = useState<string>('');
+  const [previewSigned, setPreviewSigned] = useState<{
+    id: string;
+    url: string;
+  } | null>(null);
+  const previewSignedUrl =
+    previewVideo && previewSigned?.id === previewVideo.id
+      ? previewSigned.url
+      : '';
   const [deleteLessonTarget, setDeleteLessonTarget] = useState<LessonItem | null>(
     null,
   );
@@ -129,7 +136,6 @@ function CourseContentInner() {
 
   useEffect(() => {
     let cancelled = false;
-    setPreviewSignedUrl('');
     if (!previewVideo) {
       return;
     }
@@ -137,12 +143,15 @@ function CourseContentInner() {
       return;
     }
     if (previewVideo.videoKey) {
+      const targetId = previewVideo.id;
       void getAdminSignedMediaUrl(previewVideo.videoKey)
         .then((url) => {
-          if (!cancelled) setPreviewSignedUrl(url);
+          if (!cancelled) setPreviewSigned({ id: targetId, url });
         })
         .catch(() => {
-          if (!cancelled) setPreviewSignedUrl(previewVideo.videoUrl ?? '');
+          if (!cancelled) {
+            setPreviewSigned({ id: targetId, url: previewVideo.videoUrl ?? '' });
+          }
         });
     }
     return () => {
@@ -985,7 +994,7 @@ function CourseContentInner() {
                 type="button"
                 onClick={() => {
                   setPreviewVideo(null);
-                  setPreviewSignedUrl('');
+                  setPreviewSigned(null);
                 }}
                 className="rounded-full p-1 hover:bg-[#272727]"
               >

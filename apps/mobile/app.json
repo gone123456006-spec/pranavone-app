@@ -3,7 +3,11 @@
     "name": "Pranavone",
     "slug": "mobile",
     "version": "1.0.0",
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "orientation": "portrait",
     "backgroundColor": "#FFFFFF",
     "icon": "./assets/images/icon.png",

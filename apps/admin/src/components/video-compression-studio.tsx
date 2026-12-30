@@ -156,56 +156,55 @@ export function VideoCompressionStudio({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Preview object URLs with guaranteed revocation on change/unmount
-  const [originalPreviewUrl, setOriginalPreviewUrl] = useState('');
-  const [compressedPreviewUrl, setCompressedPreviewUrl] = useState('');
+  const originalPreviewUrl = useMemo(
+    () => (originalFile ? URL.createObjectURL(originalFile) : ''),
+    [originalFile],
+  );
+  const compressedPreviewUrl = useMemo(
+    () => (compressed?.file ? URL.createObjectURL(compressed.file) : ''),
+    [compressed],
+  );
 
   useEffect(() => {
-    if (!originalFile) {
-      setOriginalPreviewUrl('');
-      return;
-    }
-    const url = URL.createObjectURL(originalFile);
-    setOriginalPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [originalFile]);
+    if (!originalPreviewUrl) return;
+    return () => URL.revokeObjectURL(originalPreviewUrl);
+  }, [originalPreviewUrl]);
 
   useEffect(() => {
-    if (!compressed?.file) {
-      setCompressedPreviewUrl('');
-      return;
-    }
-    const url = URL.createObjectURL(compressed.file);
-    setCompressedPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [compressed?.file]);
+    if (!compressedPreviewUrl) return;
+    return () => URL.revokeObjectURL(compressedPreviewUrl);
+  }, [compressedPreviewUrl]);
 
   // Reset form when studio opens for a new lesson/chapter
   useEffect(() => {
     if (!open) return;
-    setTitle(editingLesson?.title ?? '');
-    setTeacherName(editingLesson?.teacherName ?? defaultTeacherName ?? 'Faculty');
-    setDescription(editingLesson?.description ?? '');
-    setIsPublished(editingLesson?.isPublished ?? true);
-    setThumbnailKey(editingLesson?.thumbnailKey ?? '');
-    setThumbnailUrl(editingLesson?.thumbnailUrl ?? '');
-    setPdfResources(editingLesson?.pdfResources ?? []);
-    setAuxUploadStatus('');
-    setOriginalFile(null);
-    setAnalysis(null);
-    setAnalyzing(false);
-    setQualityMode('balanced');
-    setResolutionMode('original');
-    setCodec('auto');
-    setTwoPass(false);
-    setStage('select');
-    setCompressProgress(0);
-    setCompressStatus('');
-    setCompressError('');
-    setElapsedSec(0);
-    setCompressed(null);
-    setPreviewTab('split');
-    setActiveJobId(null);
-    setActiveClientKey(null);
+    const timer = window.setTimeout(() => {
+      setTitle(editingLesson?.title ?? '');
+      setTeacherName(editingLesson?.teacherName ?? defaultTeacherName ?? 'Faculty');
+      setDescription(editingLesson?.description ?? '');
+      setIsPublished(editingLesson?.isPublished ?? true);
+      setThumbnailKey(editingLesson?.thumbnailKey ?? '');
+      setThumbnailUrl(editingLesson?.thumbnailUrl ?? '');
+      setPdfResources(editingLesson?.pdfResources ?? []);
+      setAuxUploadStatus('');
+      setOriginalFile(null);
+      setAnalysis(null);
+      setAnalyzing(false);
+      setQualityMode('balanced');
+      setResolutionMode('original');
+      setCodec('auto');
+      setTwoPass(false);
+      setStage('select');
+      setCompressProgress(0);
+      setCompressStatus('');
+      setCompressError('');
+      setElapsedSec(0);
+      setCompressed(null);
+      setPreviewTab('split');
+      setActiveJobId(null);
+      setActiveClientKey(null);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [defaultTeacherName, editingLesson, open]);
 
   // Clean up any active compression if unmounted
@@ -218,11 +217,14 @@ export function VideoCompressionStudio({
   // Elapsed compression timer
   useEffect(() => {
     if (stage !== 'compressing') return;
-    setElapsedSec(0);
+    const resetTimer = window.setTimeout(() => setElapsedSec(0), 0);
     const timer = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(resetTimer);
+      window.clearInterval(timer);
+    };
   }, [stage]);
 
   // Track the live upload job in upload.store
@@ -238,8 +240,11 @@ export function VideoCompressionStudio({
   useEffect(() => {
     if (!activeUploadJob) return;
     if (activeUploadJob.status === 'completed' && stage === 'uploading') {
-      setStage('done');
-      onUploaded();
+      const timer = window.setTimeout(() => {
+        setStage('done');
+        onUploaded();
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, [activeUploadJob, onUploaded, stage]);
 
